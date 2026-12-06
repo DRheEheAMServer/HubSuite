@@ -77,25 +77,27 @@ public final class FishdexMenu {
         boolean unlocked = dex.unlockedCount() >= threshold;
         ItemStack icon = new ItemStack(claimed ? Items.MINECART : (unlocked ? Items.CHEST_MINECART : Items.IRON_BARS));
         String title = (claimed ? "§7" : (unlocked ? "§a" : "§c")) + "图鉴里程碑 " + threshold + "/9";
-        List<String> lore = new ArrayList<>();
-        lore.add("§7当前进度：§f" + dex.unlockedCount() + " / " + threshold);
+        List<net.minecraft.network.chat.Component> lore = new ArrayList<>();
+        lore.add(net.minecraft.network.chat.Component.literal("§7当前进度：§f" + dex.unlockedCount() + " / " + threshold));
         for (ItemStack r : FishdexStorage.rewardsFor(threshold)) {
-            lore.add("§7奖励：§f" + r.getHoverName().getString() + " ×" + r.getCount());
+            lore.add(net.minecraft.network.chat.Component.literal("§7奖励：§f")
+                    .append(r.getHoverName().copy())
+                    .append(net.minecraft.network.chat.Component.literal(" ×" + r.getCount())));
         }
         if (claimed) {
-            lore.add("§8✔ 已领取");
-            return ChestMenuScreen.Entry.of(icon, title, lore, null);
+            lore.add(net.minecraft.network.chat.Component.literal("§8✔ 已领取"));
+            return ChestMenuScreen.Entry.ofComponents(icon, title, lore, null);
         }
         if (unlocked) {
-            lore.add("§e▶ 点击领取奖励");
-            return ChestMenuScreen.Entry.of(icon, title, lore, p -> {
+            lore.add(net.minecraft.network.chat.Component.literal("§e▶ 点击领取奖励"));
+            return ChestMenuScreen.Entry.ofComponents(icon, title, lore, p -> {
                 if (FishdexStorage.claimMilestone(p, threshold)) {
                     open(p);
                 }
             });
         }
-        lore.add("§8继续收集更多奇鱼解锁");
-        return ChestMenuScreen.Entry.of(icon, title, lore, null);
+        lore.add(net.minecraft.network.chat.Component.literal("§8继续收集更多奇鱼解锁"));
+        return ChestMenuScreen.Entry.ofComponents(icon, title, lore, null);
     }
 
     private static ChestMenuScreen.Entry summaryEntry(FishdexStorage.PlayerDex dex) {

@@ -138,12 +138,12 @@ public final class QuestPresets {
                 "minecraft:oak_boat", "have:minecraft:oak_boat", 1,
                 "minecraft:map*1", "minecraft:compass*1"));
 
-        quests.add(milestoneReq("ocean_bucket", "§b渔猎行囊", "制作一个木渔桶，收纳自定义鱼饵并自动补饵",
+        quests.add(milestoneReq("ocean_bucket", "§b渔猎行囊", "制作一个木渔桶，收纳专用鱼饵并自动补饵",
                 "hubsuite:wooden_fishing_bucket", "have:hubsuite:wooden_fishing_bucket", 1,
                 "ocean_sail",
                 "hubsuite:basic_bait*8"));
 
-        quests.add(milestoneReq("ocean_assembly_table", "§b钓竿工坊", "制作钓竿装配台，组装自己的四层定制钓竿",
+        quests.add(milestoneReq("ocean_assembly_table", "§b钓竿工坊", "制作钓竿装配台，组装自己的定制钓竿",
                 "hubsuite:assembly_table", "have:hubsuite:assembly_table", 1,
                 "ocean_bucket",
                 "minecraft:iron_ingot*4", "minecraft:string*4"));
@@ -168,7 +168,7 @@ public final class QuestPresets {
                 "ocean_fish_trap",
                 "hubsuite:magma_seared_steak*2", "hubsuite:nether_string*2"));
 
-        quests.add(milestoneReq("ocean_specialty_fish", "§d奇鱼图鉴", "钓获第一条海岛奇鱼（输入 /fishdex 查看图鉴与里程碑奖励）",
+        quests.add(milestoneReq("ocean_specialty_fish", "§d奇鱼图鉴", "获取第一条海岛奇鱼「珊瑚蝶鱼」（输入 /fishdex 查看图鉴与里程碑奖励）",
                 "hubsuite:coral_butterflyfish", "have:hubsuite:coral_butterflyfish", 1,
                 "ocean_lava_bait",
                 "hubsuite:golden_fish_soup*2", "minecraft:emerald*4"));

@@ -1,5 +1,6 @@
 {
   "item.hubsuite.nether_string": "Nether String",
+  "item.hubsuite.lava_rod": "Lava Fishing Rod (Legacy)",
   "item.hubsuite.wooden_fishing_bucket": "Wooden Fishing Bucket",
   "item.hubsuite.iron_fishing_bucket": "Iron Fishing Bucket",
   "item.hubsuite.diamond_fishing_bucket": "Diamond Fishing Bucket",
@@ -30,7 +31,7 @@
   "item.hubsuite.lunar_anklet": "Lunar Anklet",
   "item.hubsuite.void_anchor_cloak": "Void Anchor Cloak",
   "item.hubsuite.moon_siphon_ring": "Moon Siphon Ring",
-  "block.hubsuite.fish_trap": "Ocean Fish Trap",
+  "block.hubsuite.fish_trap": "Ocean Crab Trap",
   "item.hubsuite.coral_butterflyfish": "Coral Butterflyfish",
   "item.hubsuite.frostfin_cod": "Frostfin Cod",
   "item.hubsuite.abyssal_angler": "Abyssal Angler",

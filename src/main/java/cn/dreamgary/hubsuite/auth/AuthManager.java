@@ -358,7 +358,7 @@ public final class AuthManager {
             PlayerRouter.sendTo(player, lobby);
         }
         player.sendSystemMessage(Component.literal("\u00A7a✔ 认证成功，欢迎回来，\u00A7f" + player.getName().getString() + "\u00A7a！"));
-        player.sendSystemMessage(Component.literal("\u00A77使用 \u00A7f/hub list \u00A77查看可用服务器，或直接点击大厅里的假人。"));
+        player.sendSystemMessage(Component.literal("\u00A77使用 \u00A7f/hub list \u00A77查看可用服务器，或点击大厅里的引导 NPC。"));
         // 认证成功才算"上线"，此时回调（更新提示等）最自然，也不会打扰登录表单
         for (java.util.function.Consumer<ServerPlayer> listener : authenticatedListeners) {
             try {

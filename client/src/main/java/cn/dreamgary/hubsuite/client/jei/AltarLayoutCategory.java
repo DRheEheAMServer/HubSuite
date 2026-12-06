@@ -85,6 +85,6 @@ public final class AltarLayoutCategory implements IRecipeCategory<AltarLayoutCat
         graphics.text(font, "基座 ×8", 113, 38, 0xFF234D7A, false);
         graphics.text(font, "正方向隔 2 格", 102, 73, 0xFF404040, false);
         graphics.text(font, "斜方向 (2,2)", 102, 83, 0xFF404040, false);
-        graphics.text(font, "手持基座靠近亮粒子提示", 8, 96, 0xFF555555, false);
+        graphics.text(font, "手持基座或祭坛靠近可显示缺失位置", 8, 96, 0xFF555555, false);
     }
 }

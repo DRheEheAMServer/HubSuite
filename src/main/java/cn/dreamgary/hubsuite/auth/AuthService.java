@@ -207,7 +207,7 @@ public final class AuthService {
             return Result.of(Status.DISABLED, "登录系统已关闭。");
         }
         if (username == null || username.isBlank()) {
-            return Result.of(Status.STORAGE_ERROR, "无法获取你的名字。");
+            return Result.of(Status.STORAGE_ERROR, "无法获取你的用户名。");
         }
         if (password == null || password.length() < config.minPasswordLength) {
             return Result.of(Status.WEAK_PASSWORD, "密码至少 " + config.minPasswordLength + " 位。");
@@ -222,12 +222,12 @@ public final class AuthService {
         // 离线服下"名字"就是身份，所以名字被占用时必须拒绝，否则可以冒名顶替
         Optional<AuthStore.Account> byName = store.find(username);
         if (byName.isPresent()) {
-            return Result.of(Status.NAME_TAKEN, "该名字已注册，请直接登录。");
+            return Result.of(Status.NAME_TAKEN, "该用户名已注册，请直接登录。");
         }
         Optional<AuthStore.Account> byUuid = store.findByUuid(uuid);
         if (byUuid.isPresent()) {
             return Result.of(Status.NAME_TAKEN,
-                    "该账号（" + byUuid.get().username() + "）已注册，请使用原名字登录。");
+                    "该账号（" + byUuid.get().username() + "）已注册，请使用原用户名登录。");
         }
 
         String hash = PasswordHasher.hash(password, config.pbkdf2Iterations);
@@ -256,7 +256,7 @@ public final class AuthService {
         }
         Optional<AuthStore.Account> maybe = store.find(username);
         if (maybe.isEmpty()) {
-            return Result.of(Status.NO_ACCOUNT, "该名字还没有注册。");
+            return Result.of(Status.NO_ACCOUNT, "该用户名还没有注册。");
         }
         AuthStore.Account account = maybe.get();
         long now = System.currentTimeMillis();

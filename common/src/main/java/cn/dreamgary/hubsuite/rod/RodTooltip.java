@@ -76,13 +76,11 @@ public final class RodTooltip {
         RodMaterials.Upgrade upgrade = data.upgradeMaterial();
 
         String cRod = color(rod.id());
-        lines.add(Component.literal(C_ROD + "▍杆 " + cRod + rodLabel(rod.id())
-                + " " + DARK + "(" + rod.item() + ")"));
+        lines.add(Component.literal(C_ROD + "▍杆 " + cRod + rodLabel(rod.id())));
         lines.add(stat(cRod, "基础耐久", String.valueOf(rod.baseDurability())));
 
         String cLine = color(line.id());
-        lines.add(Component.literal(C_LINE + "▍线 " + cLine + lineLabel(line.id())
-                + " " + DARK + "(" + line.item() + ")"));
+        lines.add(Component.literal(C_LINE + "▍线 " + cLine + lineLabel(line.id())));
         lines.add(stat(cLine, "断线", permille(line.breakPermille())));
         if (!neutral(line.durabilityMul())) {
             lines.add(stat(cLine, "耐久", "×" + tenths(line.durabilityMul())));
@@ -95,8 +93,7 @@ public final class RodTooltip {
         }
 
         String cHook = color(hook.id());
-        lines.add(Component.literal(C_HOOK + "▍钩 " + cHook + hookLabel(hook.id())
-                + " " + DARK + "(" + hook.item() + ")"));
+        lines.add(Component.literal(C_HOOK + "▍钩 " + cHook + hookLabel(hook.id())));
         boolean hookAny = false;
         if (!neutral(hook.speedMul())) {
             lines.add(stat(cHook, "速度", "×" + tenths(hook.speedMul())));
@@ -112,11 +109,10 @@ public final class RodTooltip {
 
         if (!hasUpgrade(upgrade)) {
             lines.add(Component.literal(C_UPGRADE + "▍升级 " + GRAY + "无 "
-                    + DARK + "（铁砧上放 钻石 / 绿宝石 / 青金石 / 红石）"));
+                    + DARK + "（在铁砧中使用 钻石 / 绿宝石 / 青金石 / 红石 升级）"));
         } else {
             String cUp = color(upgrade.id());
-            lines.add(Component.literal(C_UPGRADE + "▍升级 " + cUp + upgradeLabel(upgrade.id())
-                    + " " + DARK + "(" + upgrade.item() + ")"));
+            lines.add(Component.literal(C_UPGRADE + "▍升级 " + cUp + upgradeLabel(upgrade.id())));
             boolean upgradeAny = false;
             if (!neutral(upgrade.durabilityMul()) || upgrade.durabilityAdd() != 0) {
                 lines.add(stat(cUp, "耐久", "×" + tenths(upgrade.durabilityMul())

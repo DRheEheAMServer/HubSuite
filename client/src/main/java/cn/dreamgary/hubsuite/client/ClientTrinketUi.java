@@ -47,4 +47,8 @@ public final class ClientTrinketUi {
     public static boolean isOpenKey(KeyEvent event) {
         return openKey != null && openKey.matches(event);
     }
+
+    public static String keyLabel() {
+        return openKey == null ? "B" : openKey.getTranslatedKeyMessage().getString();
+    }
 }

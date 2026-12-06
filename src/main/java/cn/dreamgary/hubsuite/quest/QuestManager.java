@@ -407,9 +407,9 @@ public final class QuestManager {
                     "§a✔ 完成任务 §f" + cn.dreamgary.hubsuite.ui.Text.stripColors(quest.name)
                             + (given.isEmpty() ? "" : "§a，获得奖励")));
             for (ItemStack stack : given) {
-                player.sendSystemMessage(cn.dreamgary.hubsuite.ui.Text.of(
-                        "   §7- §f" + stack.getCount() + " × "
-                                + stack.getHoverName().getString()));
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                        "   §7- §f" + stack.getCount() + " × ")
+                        .append(stack.getHoverName().copy()));
             }
         }
         return null;   // null = 成功

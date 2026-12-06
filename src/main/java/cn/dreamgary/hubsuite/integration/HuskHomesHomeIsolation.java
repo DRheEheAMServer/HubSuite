@@ -179,8 +179,8 @@ public final class HuskHomesHomeIsolation {
         }
         ServerPlayer player = playerOf(commandUser);
         if (player != null) {
-            notify(player, "\u00A7c目标位置属于场所 \u00A7f" + owner.get()
-                    + "\u00A7c，跨服请使用 \u00A7f/hub\u00A7c（不能在这里直接" + action + "）。");
+            notify(player, "\u00A7c目标位置属于其他服务器（\u00A7f" + owner.get()
+                    + "\u00A7c），跨服请使用 \u00A7f/hub\u00A7c（不能在这里直接" + action + "）。");
         }
         return true;
     }

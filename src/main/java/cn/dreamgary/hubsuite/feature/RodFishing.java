@@ -73,7 +73,7 @@ public final class RodFishing {
             }
             if (next.broken()) {
                 player.sendSystemMessage(Component.literal(
-                        "\u00A7c这根竿已经坏掉了：去装配台在杆位放一根同种材料修补，或换底。"));
+                        "\u00A7c这根钓竿已经损坏：请前往装配台，在杆位放入同材质材料修补，或更换新的杆材。"));
             }
             return broke;
         } catch (Throwable t) {

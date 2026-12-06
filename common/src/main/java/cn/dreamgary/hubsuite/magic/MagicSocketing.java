@@ -105,7 +105,7 @@ public final class MagicSocketing {
                     SoundEvents.END_PORTAL_FRAME_FILL, SoundSource.PLAYERS,
                     0.7F, moonFaction ? 1.4F : 0.85F);
             String gemName = MagicEnergyData.GEM_BLAZING_MOON.equals(targetGemType) ? "炽月晶"
-                    : (moonFaction ? "月光水晶" : "虚空核心");
+                    : (moonFaction ? "月光水晶" : "虚空晶核");
             player.sendOverlayMessage(Component.literal(
                     (moonFaction ? "\u00A7b✦ 已镶嵌 " : "\u00A75✦ 已镶嵌 ")
                             + gemName + "（" + energy + "/" + cap + "）"));

@@ -258,7 +258,7 @@ public final class HubCommand {
                     " \u00A78- " + sub.displayName() + " \u00A77(/hub " + sub.id() + ") \u00A7f"
                             + sub.playerCount() + " 人"), false);
         }
-        source.sendSuccess(() -> Component.literal("\u00A77点大厅里的假人，或用 \u00A7f/menu \u00A77打开选择界面。"), false);
+        source.sendSuccess(() -> Component.literal("\u00A77点击大厅里的引导 NPC，或输入 \u00A7f/menu \u00A77打开选择界面。"), false);
         return 1;
     }
 
@@ -270,7 +270,7 @@ public final class HubCommand {
         }
         PlayableWorld current = worlds.worldOf(player).orElse(null);
         if (current == null) {
-            source.sendFailure(Component.literal("\u00A7c你现在不在任何托管维度里。"));
+            source.sendFailure(Component.literal("\u00A7c你当前不在受管服务器世界中。"));
             return 0;
         }
         var pos = player.blockPosition();

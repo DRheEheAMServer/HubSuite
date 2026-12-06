@@ -28,15 +28,21 @@ import java.util.function.Consumer;
 public final class ChestMenuScreen {
 
     /** 一个条目：图标 + 名字 + 描述 + 点击回调。 */
-    public record Entry(ItemStack icon, String name, List<String> lore, Consumer<ServerPlayer> onClick) {
+    public record Entry(ItemStack icon, String name, List<String> lore, List<Component> richLore,
+                        Consumer<ServerPlayer> onClick) {
 
         public static Entry of(ItemStack icon, String name, Consumer<ServerPlayer> onClick) {
-            return new Entry(icon, name, List.of(), onClick);
+            return new Entry(icon, name, List.of(), List.of(), onClick);
         }
 
         public static Entry of(ItemStack icon, String name, List<String> lore,
                                Consumer<ServerPlayer> onClick) {
-            return new Entry(icon, name, lore, onClick);
+            return new Entry(icon, name, lore == null ? List.of() : lore, List.of(), onClick);
+        }
+
+        public static Entry ofComponents(ItemStack icon, String name, List<Component> richLore,
+                                         Consumer<ServerPlayer> onClick) {
+            return new Entry(icon, name, List.of(), richLore == null ? List.of() : richLore, onClick);
         }
     }
 
@@ -192,7 +198,10 @@ public final class ChestMenuScreen {
     private static ItemStack decorate(Entry entry) {
         ItemStack stack = entry.icon().copy();
         stack.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, Text.of(entry.name()));
-        if (!entry.lore().isEmpty()) {
+        if (!entry.richLore().isEmpty()) {
+            stack.set(net.minecraft.core.component.DataComponents.LORE,
+                    new net.minecraft.world.item.component.ItemLore(entry.richLore()));
+        } else if (!entry.lore().isEmpty()) {
             List<Component> lore = new ArrayList<>();
             for (String line : entry.lore()) {
                 lore.add(Text.of(line));
@@ -276,7 +285,7 @@ public final class ChestMenuScreen {
             entry.onClick().accept(player);
         } catch (Throwable t) {
             HubSuite.logger().error("菜单条目 '{}' 的回调执行失败", entry.name(), t);
-            player.sendSystemMessage(Text.of("\u00A7c这个选项执行失败，请查看控制台。"));
+            player.sendSystemMessage(Text.of("\u00A7c这个选项执行失败，请联系管理员查看控制台。"));
         }
     }
 
