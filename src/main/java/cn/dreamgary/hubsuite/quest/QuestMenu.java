@@ -93,46 +93,48 @@ public final class QuestMenu {
         boolean claimed = manager.isClaimed(player, quest);
         boolean ready = !claimed && manager.isComplete(player, quest);
 
-        List<String> lore = new ArrayList<>();
+        List<net.minecraft.network.chat.Component> lore = new ArrayList<>();
         if (quest.description != null && !quest.description.isBlank()) {
-            lore.add("\u00A77" + Text.stripColors(quest.description));
+            lore.add(Text.of("\u00A77" + Text.stripColors(quest.description)));
         }
-        lore.add("");
+        lore.add(net.minecraft.network.chat.Component.empty());
 
         // 进度条
-        lore.add("\u00A78进度：\u00A7f" + progress + " \u00A78/ \u00A7f" + quest.amount
-                + " " + bar(progress, quest.amount));
-        for (String goalLine : List.of(goalHint(quest))) {
-            if (!goalLine.isEmpty()) {
-                lore.add("\u00A78目标：" + goalLine);
-            }
+        lore.add(Text.of("\u00A78进度：\u00A7f" + progress + " \u00A78/ \u00A7f" + quest.amount
+                + " " + bar(progress, quest.amount)));
+        var goalComp = goalHintComponent(quest);
+        if (goalComp != null) {
+            lore.add(net.minecraft.network.chat.Component.literal("\u00A78目标：").append(goalComp));
         }
 
         if (!quest.rewards.isEmpty()) {
-            StringBuilder rewards = new StringBuilder("\u00A78奖励：");
-            for (String reward : quest.rewards) {
-                rewards.append("\u00A77").append(reward.replace("minecraft:", "")).append(' ');
+            var rewards = net.minecraft.network.chat.Component.literal("\u00A78奖励：");
+            for (int i = 0; i < quest.rewards.size(); i++) {
+                if (i > 0) {
+                    rewards.append(net.minecraft.network.chat.Component.literal(" "));
+                }
+                rewards.append(formatRewardComponent(quest.rewards.get(i)));
             }
-            lore.add(rewards.toString().trim());
+            lore.add(rewards);
         }
-        lore.add("");
+        lore.add(net.minecraft.network.chat.Component.empty());
 
         if (claimed) {
-            lore.add("\u00A7a✔ 已完成");
+            lore.add(Text.of("\u00A7a✔ 已完成"));
         } else if (quest.kind == Quest.Kind.DELIVER) {
-            lore.add(manager.canDeliver(player, quest)
+            lore.add(Text.of(manager.canDeliver(player, quest)
                     ? "\u00A7e▶ 点击交付并领取"
-                    : "\u00A7c材料不够");
+                    : "\u00A7c材料不够"));
         } else if (ready) {
-            lore.add("\u00A7e▶ 点击领取奖励");
+            lore.add(Text.of("\u00A7e▶ 点击领取奖励"));
         } else {
-            lore.add("\u00A78尚未完成");
+            lore.add(Text.of("\u00A78尚未完成"));
         }
 
         String name = (claimed ? "\u00A78✔ " : ready ? "\u00A7e✦ " : "\u00A7f")
                 + Text.stripColors(quest.name);
 
-        return ChestMenuScreen.Entry.of(iconFor(quest), name, lore, p -> {
+        return ChestMenuScreen.Entry.ofComponents(iconFor(quest), name, lore, p -> {
             var mgr = HubSuite.quests();
             if (mgr == null) {
                 return;
@@ -171,19 +173,58 @@ public final class QuestMenu {
         return sb.append("\u00A78]").toString();
     }
 
-    /** 把目标翻译成人话。 */
-    private static String goalHint(Quest quest) {
-        String arg = quest.goalArg().replace("minecraft:", "");
+    private static net.minecraft.network.chat.Component goalHintComponent(Quest quest) {
+        String arg = quest.goalArg();
         return switch (quest.goalType()) {
-            case BREAK -> "\u00A7f破坏 " + arg;
-            case PLACE -> "\u00A7f放置 " + arg;
-            case KILL -> "\u00A7f击杀 " + arg;
-            case HAVE -> "\u00A7f持有 " + arg;
-            case DELIVER -> "\u00A7f交付 " + arg;
-            case REACH_Y -> "\u00A7f到达 Y=" + arg;
-            case ENTER -> "\u00A7f进入 " + arg;
-            case UNKNOWN -> "";
+            case BREAK -> net.minecraft.network.chat.Component.literal("\u00A7f破坏 ").append(resolveItemOrBlockName(arg));
+            case PLACE -> net.minecraft.network.chat.Component.literal("\u00A7f放置 ").append(resolveItemOrBlockName(arg));
+            case KILL -> net.minecraft.network.chat.Component.literal("\u00A7f击杀 ").append(resolveEntityName(arg));
+            case HAVE -> net.minecraft.network.chat.Component.literal("\u00A7f持有 ").append(resolveItemOrBlockName(arg));
+            case DELIVER -> net.minecraft.network.chat.Component.literal("\u00A7f交付 ").append(resolveItemOrBlockName(arg));
+            case REACH_Y -> net.minecraft.network.chat.Component.literal("\u00A7f到达 Y=" + arg);
+            case ENTER -> net.minecraft.network.chat.Component.literal("\u00A7f进入 " + switch (arg) {
+                case "classic" -> "经典空岛";
+                case "ocean" -> "海岛";
+                default -> arg;
+            });
+            case UNKNOWN -> null;
         };
+    }
+
+    private static net.minecraft.network.chat.Component formatRewardComponent(String reward) {
+        if (reward == null || reward.isBlank()) {
+            return net.minecraft.network.chat.Component.empty();
+        }
+        int star = reward.lastIndexOf('*');
+        String idPart = star > 0 ? reward.substring(0, star) : reward;
+        String countPart = star > 0 ? " ×" + reward.substring(star + 1) : "";
+        return net.minecraft.network.chat.Component.literal("\u00A77")
+                .append(resolveItemOrBlockName(idPart))
+                .append(net.minecraft.network.chat.Component.literal(countPart));
+    }
+
+    private static net.minecraft.network.chat.Component resolveItemOrBlockName(String rawId) {
+        var id = net.minecraft.resources.Identifier.tryParse(rawId);
+        if (id != null) {
+            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(id);
+            if (item != Items.AIR) {
+                return net.minecraft.network.chat.Component.translatable(item.getDescriptionId());
+            }
+            var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(id);
+            if (block != net.minecraft.world.level.block.Blocks.AIR) {
+                return net.minecraft.network.chat.Component.translatable(block.getDescriptionId());
+            }
+        }
+        return net.minecraft.network.chat.Component.literal(rawId == null ? "" : rawId.replace("minecraft:", ""));
+    }
+
+    private static net.minecraft.network.chat.Component resolveEntityName(String rawId) {
+        var id = net.minecraft.resources.Identifier.tryParse(rawId);
+        if (id != null && net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.containsKey(id)) {
+            var type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getValue(id);
+            return net.minecraft.network.chat.Component.translatable(type.getDescriptionId());
+        }
+        return net.minecraft.network.chat.Component.literal(rawId == null ? "" : rawId.replace("minecraft:", ""));
     }
 
     private static ChestMenuScreen.Entry placeholder() {

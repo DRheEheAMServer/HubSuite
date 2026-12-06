@@ -123,7 +123,7 @@ public final class ClientCompat {
         }
         if (!ServerPlayNetworking.canSend(player, HandshakePayloads.Hello.TYPE)) {
             // 客户端没有声明这个频道 = 没装客户端模组（旧版客户端也一样）。
-            apply(player, null, false, "客户端没有声明握手频道（没装客户端模组？）");
+            apply(player, null, false, "未检测到配套客户端模组（或客户端版本过旧）");
             return;
         }
         waiting.put(player.getUUID(), Math.max(1, config.timeoutSeconds) * 20);
@@ -284,7 +284,9 @@ public final class ClientCompat {
             sb.append("\n\u00A77你的客户端：v").append(info.version())
                     .append("（协议 ").append(info.protocol()).append("）");
         }
-        sb.append("\n\u00A77最低要求：v").append(safeMin());
+        if (!safeMin().isBlank()) {
+            sb.append("\n\u00A77最低要求：v").append(safeMin());
+        }
         sb.append("\n\u00A77下载：").append(config.downloadUrl);
         return sb.toString();
     }

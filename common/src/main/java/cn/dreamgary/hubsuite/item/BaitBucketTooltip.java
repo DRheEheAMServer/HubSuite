@@ -98,7 +98,7 @@ public final class BaitBucketTooltip {
         List<Component> lines = new ArrayList<>();
         Map<Item, Integer> contents = readContents(stack);
         if (contents.isEmpty()) {
-            lines.add(Component.literal("空的 —— 把钓饵点到桶上装入，右键空格子取出")
+            lines.add(Component.literal("空的 —— 把鱼饵点到桶上装入，右键空格取出")
                     .withStyle(ChatFormatting.DARK_GRAY));
             return lines;
         }
@@ -113,7 +113,7 @@ public final class BaitBucketTooltip {
                 .append(Component.translatable(topEntry.getKey().getDescriptionId()))
                 .append(Component.literal(" × " + topEntry.getValue()))
                 .withStyle(ChatFormatting.GRAY));
-        lines.add(Component.literal("左键点=全装 · 右键点=装一个 · 右键空格子=取一组")
+        lines.add(Component.literal("左键放入整组 · 右键放入 1 个 · 右键空格取出")
                 .withStyle(ChatFormatting.DARK_GRAY));
         int count = 0;
         for (Map.Entry<Item, Integer> e : contents.entrySet()) {

@@ -91,7 +91,7 @@ public class VoidCharmItem extends Item {
         }
         MagicEnergyData data = MagicEnergyData.of(stack);
         if (data == null || !data.isVoidGem()) {
-            sp.sendSystemMessage(Component.literal("\u00A7e护符未镶嵌虚空晶核（背包点击互相镶嵌，或副手拿虚空核心右键）。"), true);
+            sp.sendSystemMessage(Component.literal("\u00A7e虚空护符未镶嵌虚空晶核（背包内用虚空晶核点击镶嵌，或副手拿虚空晶核右键）。"), true);
             return InteractionResult.FAIL;
         }
         if (data.voidEnergy() < MAGNET_COST) {

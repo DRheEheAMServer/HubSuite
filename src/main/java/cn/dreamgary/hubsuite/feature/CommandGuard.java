@@ -86,7 +86,7 @@ public final class CommandGuard {
                     || (current instanceof SubServer currentSub && !currentSub.config().huskhomesTeleport);
             if (blocked && !permissions.hasAdminPermission(player)) {
                 return Component.literal(
-                        "\u00A7c当前场所禁用了传送指令，请用 \u00A7f/hub \u00A7c或菜单切换服务器。");
+                        "\u00A7c当前服务器禁用了传送指令，请用 \u00A7f/hub \u00A7c或菜单切换服务器。");
             }
         }
 
@@ -97,7 +97,7 @@ public final class CommandGuard {
             if (!allowed && !permissions.hasBuildPermission(player)) {
                 return Component.literal(
                         "\u00A7c该服务器不允许直接使用 \u00A7f/" + name + "\u00A7c。"
-                                + "\u00A77创造模式请找管理员授权，或使用 mod 提供的功能。");
+                                + "\u00A77如需权限请联系管理员，或使用服务器提供的功能菜单。");
             }
         }
         return null;

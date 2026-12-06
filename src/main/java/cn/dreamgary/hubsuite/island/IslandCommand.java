@@ -160,7 +160,7 @@ public final class IslandCommand {
         // 统一走 visit：它会登记目的地、建岛（没有的话）、并用 PlayerRouter
         // 完成完整的切服流程（出生点解析、状态隔离、重生点绑定都在里面）。
         if (!service().visit(player, typeId)) {
-            source.sendFailure(Component.literal("\u00A7c传送失败，请查看控制台。"));
+            source.sendFailure(Component.literal("\u00A7c传送失败，请联系管理员查看控制台。"));
             return 0;
         }
         var type = service().type(typeId).orElse(null);
@@ -202,13 +202,14 @@ public final class IslandCommand {
         source.sendSuccess(() -> Component.literal(
                 "\u00A78\u00A7m--------\u00A7r \u00A7b空岛帮助 \u00A78\u00A7m--------"), false);
         for (String row : new String[]{
+                " \u00A7f/island \u00A77- 打开空岛菜单",
                 " \u00A7f/island hub \u00A77- 回空岛服大厅",
                 " \u00A7f/island classic \u00A77- 去经典空岛（没有就建一座）",
                 " \u00A7f/island ocean \u00A77- 去海岛（没有就建一座）",
-                " \u00A7f/island home \u00A77- 回上次那种岛",
-                " \u00A7f/island info \u00A77- 我的岛信息",
+                " \u00A7f/island home \u00A77- 回到上次去过的岛",
+                " \u00A7f/island info \u00A77- 查看我的岛屿信息",
                 " \u00A7f/island types \u00A77- 列出所有岛型",
-                " \u00A7f/island reset <类型> \u00A77- 重置我的岛（谨慎）"}) {
+                " \u00A7f/island reset <类型> \u00A77- 重置指定岛屿（谨慎）"}) {
             source.sendSuccess(() -> Component.literal(row), false);
         }
         return 1;
@@ -241,7 +242,7 @@ public final class IslandCommand {
                     : cn.dreamgary.hubsuite.ui.Text.stripColors(typeConfig.displayName);
             if (island.isEmpty()) {
                 source.sendSuccess(() -> Component.literal(
-                        " \u00A78- \u00A7f" + name + " \u00A77：还没有（\u00A7f/island "
+                        " \u00A78- \u00A7f" + name + "\u00A77：还没有（\u00A7f/island "
                                 + type.id() + "\u00A77 创建）"), false);
                 continue;
             }
@@ -249,13 +250,13 @@ public final class IslandCommand {
             var isl = island.get();
             var center = manager.anchorOf(isl);
             source.sendSuccess(() -> Component.literal(
-                    " \u00A78- \u00A7f" + name + " \u00A77：方格 (\u00A7f" + isl.plotX + ", "
+                    " \u00A78- \u00A7f" + name + "\u00A77：方格 (\u00A7f" + isl.plotX + ", "
                             + isl.plotZ + "\u00A77) 坐标 \u00A7f"
                             + center.getX() + " " + center.getY() + " " + center.getZ()), false);
         }
         if (!any) {
             source.sendSuccess(() -> Component.literal(
-                    " \u00A77你还没有任何岛，用 \u00A7f/island classic\u00A77 或 \u00A7f/island ocean\u00A77 选一个。"), false);
+                    " \u00A77你还没有任何岛屿，输入 \u00A7f/island\u00A77 打开菜单或使用 \u00A7f/island classic\u00A77 / \u00A7f/island ocean\u00A77 创建。"), false);
         }
         return 1;
     }
@@ -281,8 +282,7 @@ public final class IslandCommand {
                 continue;
             }
             source.sendSuccess(() -> cn.dreamgary.hubsuite.ui.Text.of(
-                    " \u00A78- " + typeConfig.displayName + " \u00A77(id=\u00A7f" + type.id()
-                            + "\u00A77) 维度=\u00A7f" + type.entry().dimension().identifier()), false);
+                    " \u00A78- " + typeConfig.displayName + " \u00A77（/island " + type.id() + "）"), false);
             source.sendSuccess(() -> cn.dreamgary.hubsuite.ui.Text.of(
                     "   \u00A77" + cn.dreamgary.hubsuite.ui.Text.stripColors(typeConfig.description)), false);
         }
@@ -313,8 +313,11 @@ public final class IslandCommand {
             return 0;
         }
         var manager = type.manager();
+        var typeConfig = manager.config().type(typeId);
+        String typeName = typeConfig == null ? typeId
+                : cn.dreamgary.hubsuite.ui.Text.stripColors(typeConfig.displayName);
         if (manager.islandOf(player.getUUID()).isEmpty()) {
-            source.sendFailure(Component.literal("\u00A7c你还没有" + typeId + "岛，没什么可重置的。"));
+            source.sendFailure(Component.literal("\u00A7c你还没有" + typeName + "，没什么可重置的。"));
             return 0;
         }
 
@@ -338,7 +341,7 @@ public final class IslandCommand {
         if (confirmAt == null || now - confirmAt > 15_000L) {
             RESET_CONFIRMS.put(key, now);
             source.sendFailure(Component.literal(
-                    "\u00A7e⚠ 重置将清空你的\u00A7f" + typeId + "\u00A7e岛地形与该维度背包！"
+                    "\u00A7e⚠ 重置将清空你的\u00A7f" + typeName + "\u00A7e地形与该世界背包！"
                             + "请在 15 秒内再次输入 \u00A7f/island reset " + typeId + "\u00A7e 确认。"));
             return 0;
         }
@@ -356,7 +359,7 @@ public final class IslandCommand {
         manager.delete(player.getUUID());
         manager.getOrCreate(player.getUUID(), player.getName().getString(), type.id());
         source.sendSuccess(() -> Component.literal(
-                "\u00A7a已重置你的" + typeId + "岛，用 \u00A7f/island " + typeId + "\u00A7a 回去。"), true);
+                "\u00A7a已重置你的" + typeName + "，输入 \u00A7f/island " + typeId + "\u00A7a 返回。"), true);
         return 1;
     }
 
@@ -372,7 +375,7 @@ public final class IslandCommand {
             return 0;
         }
         if (!service().sendToHub(player)) {
-            source.sendFailure(Component.literal("\u00A7c传送失败，请查看控制台。"));
+            source.sendFailure(Component.literal("\u00A7c传送失败，请联系管理员查看控制台。"));
             return 0;
         }
         source.sendSuccess(() -> Component.literal("\u00A7a已回到空岛服大厅。"), false);

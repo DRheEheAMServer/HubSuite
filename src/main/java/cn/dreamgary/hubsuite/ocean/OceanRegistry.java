@@ -85,7 +85,7 @@ public final class OceanRegistry {
                                                 StringArgumentType.getString(ctx, "type"));
                                         if (type == null) {
                                             ctx.getSource().sendFailure(Component.literal(
-                                                    "可用事件：spring_tide / biolum_night / magma_surge"));
+                                                    "§c可用事件：spring_tide / biolum_night / magma_surge"));
                                             return 0;
                                         }
                                         OceanEventManager.startEvent(type, ctx.getSource().getServer());

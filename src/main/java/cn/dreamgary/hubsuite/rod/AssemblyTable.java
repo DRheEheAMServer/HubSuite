@@ -47,7 +47,7 @@ public final class AssemblyTable {
                             context.getSource().sendFailure(Component.literal("该命令只能由玩家执行。"));
                             return 0;
                         }))));
-        HubSuite.logger().info("装配台菜单已注册（暂时用 /rod 打开，0.6 换成方块）");
+        HubSuite.logger().info("装配台菜单与方块已注册（管理员可用 /rod 打开）");
     }
 
     public static void open(ServerPlayer player) {

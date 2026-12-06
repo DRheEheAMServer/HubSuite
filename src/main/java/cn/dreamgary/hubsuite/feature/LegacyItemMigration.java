@@ -52,7 +52,7 @@ public final class LegacyItemMigration {
             player.inventoryMenu.broadcastFullState();
             player.sendSystemMessage(Component.literal(
                     "\u00A77你有 " + converted + " 根旧熔岩钓竿，已经换成「挂黑曜石钩的钓竿」——"
-                            + "现在能不能钓岩浆看**钩**，不看竿。"));
+                            + "现在能不能钓岩浆看\u00A7e钩\u00A77，不看竿。"));
         }
         return converted;
     }

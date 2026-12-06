@@ -83,7 +83,7 @@ public class MoonwingStaffItem extends Item {
         }
         MagicEnergyData data = MagicEnergyData.of(stack);
         if (data == null || !data.isMoonGem()) {
-            sp.sendSystemMessage(Component.literal("\u00A7e法杖未镶嵌月光水晶（背包点击互相镶嵌，或副手拿月能结晶右键）。"), true);
+            sp.sendSystemMessage(Component.literal("\u00A7e月翼法杖未镶嵌月光水晶（背包内用晶体点击镶嵌，或副手拿月光水晶右键）。"), true);
             return InteractionResult.FAIL;
         }
         int cost = cn.dreamgary.hubsuite.trinket.TrinketEngine.scaleCost(sp, USE_COST);

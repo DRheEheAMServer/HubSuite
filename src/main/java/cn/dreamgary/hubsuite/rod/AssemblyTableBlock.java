@@ -69,7 +69,7 @@ public class AssemblyTableBlock extends BaseEntityBlock {
         // 钓竿系统只限海岛服
         if (!RodScope.allowed(level)) {
             if (player instanceof ServerPlayer sp) {
-                sp.sendSystemMessage(Component.literal("\u00A77钓竿装配台只能在海岛服使用。"));
+                sp.sendSystemMessage(Component.literal("\u00A77钓竿装配台只能在海岛使用。"));
             }
             return InteractionResult.CONSUME;
         }

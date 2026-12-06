@@ -20,16 +20,16 @@
 ## 二、项目速览
 
 **HubSuite** —— Minecraft **26.1.2** 的**双端配套** Fabric 模组（Java 25），
-把一台服务端变成「大厅 + 多个互相独立的子服」（生存 / 创造 / 空岛），配套客户端模组 `hubsuite-client` 提供真物品、分层钓竿渲染与装配台界面。
+把一台服务端变成「大厅 + 多个互相独立的子服」（生存 / 创造 / 空岛），配套客户端模组 `hubsuite-client` 提供真物品、分层钓竿渲染、装配台与 Curios 风格饰品栏界面、跨空岛可见性隔离、JEI 插件及 3D 魔法/海岛模型。
 
 | 项 | 值 |
 |---|---|
 | 模组 id / 组 | `hubsuite` / `cn.dreamgary` |
-| 版本 | `gradle.properties` 的 `server_version` = **0.6.0-SNAPSHOT**；客户端 `client_version` 独立递增（见 docs/分发与更新.md） |
+| 版本 | `gradle.properties` 的 `server_version` = **0.7.0-SNAPSHOT**（`main` 为 `0.6.x`）；客户端 `client_version` 独立递增（见 docs/分发与更新.md） |
 | 构建 | Gradle 9.7.1 + Loom 1.18-SNAPSHOT |
 | 映射 | **官方 Mojang 名，不 remap**（26.1 起官方不再混淆；build.gradle 无 mappings、无 remapJar） |
 | 产物 | `build/libs/hubsuite-<版本>.jar`（服务端）与 `client/build/libs/hubsuite-client-<版本>.jar`（客户端） |
-| 规模 | 服务端 158 个 Java 文件 / 32 个 Mixin；共用 31 个（`common/`，双端各编译一份）；客户端 26 个（含 4 个 mixin）；自检约 270 项 |
+| 规模 | 服务端 159 个 Java 文件 / 33 个 Mixin；共用 32 个（`common/`，双端各编译一份）；客户端 30 个（含 5 个 mixin）；自检 277 项 |
 
 ### 架构要点（改之前必须理解）
 
@@ -298,6 +298,8 @@ if (level.getChunkSource().getChunkNow(cx, cz) == null) { /* 登记待办，下�
 | `rules/<子服>.json` | 各子服 gamerule 快照 |
 | `skyblock/islands.json` | **岛屿归属**（键是玩家 UUID） |
 | `skyblock/quests.json` | 任务进度 |
+| `fishdex/<uuid>.json` | 海岛渔获图鉴与里程碑领取状态 |
+| `trinkets/<uuid>.nbt` | 虚月饰品栏离线存档（按维度隔离） |
 | `update-check.json` | 更新检查缓存（ETag + 最近查到的版本，24h） |
 
 **`run/hubsuite_<子服>/`**（每子服一份独立存档）
@@ -316,7 +318,7 @@ if (level.getChunkSource().getChunkNow(cx, cz) == null) { /* 登记待办，下�
 
 ---
 
-## 九、Mixin 约定与清单（服务端 31 个 + 客户端 3 个）
+## 九、Mixin 约定与清单（服务端 33 个 + 客户端 5 个）
 
 ### 约定（都踩过坑）
 
@@ -366,16 +368,20 @@ if (level.getChunkSource().getChunkNow(cx, cz) == null) { /* 登记待办，下�
 | `ServerGamePacketListenerCommandMixin` | 命令闸门与家命令命名空间改写 |
 | `ServerGamePacketListenerMenuMixin` | 接管箱子式菜单点击 |
 | `BlockItemPlaceMixin` | 任务精确统计「放置方块」（真的放下才计数） |
+| `CraftingMenuScopeMixin` | 拦截非当前空岛作用域物品的合成结果 |
+| `VoidErosionChunkMixin` | 经典空岛 `Y ≤ -48` 区块随机刻触发虚空侵蚀 |
 | `CommonPlayerSpawnInfoMixin` | 客户端维度 key 伪装（让光影识别自定义下界/末地） |
 | `FishingHookAccessor` / `FishingHookMixin` / `FishingHookLootMixin` | 岩浆钓鱼物理、粒子、耐烧灼与按群系分池渔获 |
 | `FishingRodCastMixin` / `EntityLavaHurtMixin` / `RodDurabilityMixin` | 断竿拦截、岩浆钩同步与自定义耐久接管 |
 | `AnvilRodUpgradeMixin` / `ItemCombinerMenuAccessor` | 铁砧钓竿升级与经验花费 |
 
-### 客户端 Mixin（3 个）
+### 客户端 Mixin（5 个）
 
 | Mixin | 作用 |
 |---|---|
-| `MenuScreensMixin` | 拦截 `AssemblyMenu` 构建客户端 `HubSuiteContainerScreen` |
+| `MenuScreensMixin` | 拦截 `AssemblyMenu` / `TrinketMenu` 构建对应客户端界面 |
+| `InventoryScreenMixin` | 经典空岛玩家背包人物框左上角添加像素风「✦」饰品栏开关按钮 |
+| `CreativeModeTabsAccessor` | 切服时重置创造模式标签页缓存以按维度过滤物品 |
 | `ClientFishingHookMixin` / `ClientEntityLavaHurtMixin` | 客户端岩浆浮标物理同步与免火表现 |
 
 ---
@@ -444,9 +450,9 @@ if (level.getChunkSource().getChunkNow(cx, cz) == null) { /* 登记待办，下�
 
 | 分支 | `server_version` / `client_version` |
 |---|---|
-| `dev` | `0.6.0-SNAPSHOT` / `0.6.0-SNAPSHOT`（下一个正式版目标） |
-| `next` | 发测试版时：`0.6.0-rc.1`；客户端只在真改动时抬版本，tag `v0.6.0-rc.1` |
-| `main` | 发正式版时：`0.3.0`，tag `v0.3.0`（0.4 线不发正式版，下次正式版是 1.0） |
+| `dev` | `0.7.0-SNAPSHOT` / `0.7.0-SNAPSHOT`（下一个版本目标） |
+| `next` | 发测试版时：`0.x.0-rc.1`；客户端只在真改动时抬版本 |
+| `main` | 正式版线（当前 `0.6.1`，tag `v0.6.1`） |
 
 tag 带 `v`；服务端产物 `build/libs/hubsuite-<server_version>.jar`，客户端产物 `client/build/libs/hubsuite-client-<client_version>.jar`（两个项目各自独立）。
 

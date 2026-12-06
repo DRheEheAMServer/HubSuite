@@ -108,7 +108,8 @@ public class ClientTrinketScreen extends AbstractContainerScreen<TrinketMenu> {
         super.extractTooltip(g, mouseX, mouseY);
 
         if (isHoveringToggle(mouseX, mouseY)) {
-            g.setTooltipForNextFrame(font, Component.literal("§f返回原版背包 §7[B]"), mouseX, mouseY);
+            g.setTooltipForNextFrame(font,
+                    Component.literal("§f返回原版背包 §7[" + ClientTrinketUi.keyLabel() + "]"), mouseX, mouseY);
             return;
         }
 
@@ -134,7 +135,7 @@ public class ClientTrinketScreen extends AbstractContainerScreen<TrinketMenu> {
                     List.of(
                             Component.literal("§d虚月平衡共鸣"),
                             Component.literal("§7月系与虚空系饰品 1:1 佩戴时触发"),
-                            Component.literal("§a法杖与仪式消耗 -25%")
+                            Component.literal("§a法杖与饰品能耗 -25%")
                     ),
                     Optional.empty(), mouseX, mouseY);
         }

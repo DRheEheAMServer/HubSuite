@@ -1,5 +1,6 @@
 package cn.dreamgary.hubsuite.magic;
 
+import cn.dreamgary.hubsuite.trinket.TrinketDefs;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
@@ -87,19 +88,23 @@ public final class MagicTooltip {
                 if (MagicIds.MOONWING_STAFF.equals(itemId)) {
                     lines.add(Component.literal("\u00A77右键消耗 40 月光能：轻跃 + 6 秒缓降"));
                 } else if (MagicIds.VOID_CHARM.equals(itemId)) {
-                    lines.add(Component.literal("\u00A77饰品/副手（护符）：摔落免伤（80 虚空能），右键吸附掉落物（20）"));
+                    lines.add(Component.literal("\u00A77饰品/背包（护符）：摔落免伤（80 虚空能），右键吸附掉落物（20 虚空能）"));
                 } else if (MagicIds.VOID_BUILDER_STAFF.equals(itemId)) {
-                    lines.add(Component.literal("\u00A77右键消耗虚空能：远距辅助建造与方块延伸"));
+                    lines.add(Component.literal("\u00A77副手持方块右键：延伸或凌空放置（5 虚空能/格），潜行右键切换 1/3 格"));
                 } else if (MagicIds.VOID_BRACER.equals(itemId)) {
-                    lines.add(Component.literal("\u00A77饰品（护腕）：提升方块交互距离（+2.5 / +3.5 格）"));
+                    lines.add(Component.literal("\u00A77饰品（护腕槽）：提升方块交互距离（+2.5 格）"));
                 } else if (MagicIds.LUNAR_ANKLET.equals(itemId)) {
-                    lines.add(Component.literal("\u00A77饰品（戒指）：提升跨步高度、安全坠落与轻盈重力"));
+                    lines.add(Component.literal("\u00A77饰品（戒指槽）：提升跨步高度、减缓下落并提高安全坠落高度"));
                 } else if (MagicIds.VOID_ANCHOR_CLOAK.equals(itemId)) {
-                    lines.add(Component.literal("\u00A77饰品（披风）：Y ≤ -55 坠入虚空时消耗虚空能拉回安全平台"));
+                    lines.add(Component.literal("\u00A77饰品（披风槽）：Y ≤ -55 坠入虚空时消耗虚空能拉回安全平台"));
                 } else if (MagicIds.MOON_SIPHON_RING.equals(itemId)) {
-                    lines.add(Component.literal("\u00A77饰品（戒指）：夜晚露天自动虹吸月光为所嵌宝石充能"));
+                    lines.add(Component.literal("\u00A77饰品（戒指槽）：夜晚露天自动汲取月光，为饰品栏或背包中的月系物品充能"));
                 }
-                lines.add(Component.literal("\u00A78背包中可用对应晶体直接点击镶嵌；按 B 或 /trinket 佩戴饰品"));
+                if (TrinketDefs.isTrinket(stack)) {
+                    lines.add(Component.literal("\u00A78背包中可用对应晶体直接点击镶嵌；按饰品栏快捷键或 /trinket 佩戴"));
+                } else {
+                    lines.add(Component.literal("\u00A78背包中可用对应晶体直接点击镶嵌"));
+                }
             } else {
                 lines.add(Component.literal("\u00A78按住 Shift 查看说明"));
             }

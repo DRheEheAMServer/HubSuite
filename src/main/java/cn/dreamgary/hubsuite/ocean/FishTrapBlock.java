@@ -79,7 +79,7 @@ public class FishTrapBlock extends BaseEntityBlock {
             return InteractionResult.PASS;
         }
         if (!RodScope.allowed(level)) {
-            sp.sendSystemMessage(Component.literal("§7海岛蟹笼只能在海岛服使用。"), true);
+            sp.sendSystemMessage(Component.literal("§7海岛蟹笼只能在海岛使用。"), true);
             return InteractionResult.CONSUME;
         }
         if (!handStack.isEmpty() && FishingBait.isBait(handStack) && !FishingBait.isNetherBait(handStack)) {

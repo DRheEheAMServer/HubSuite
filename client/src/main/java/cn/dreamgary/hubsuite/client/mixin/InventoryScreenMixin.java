@@ -52,7 +52,8 @@ public abstract class InventoryScreenMixin extends AbstractContainerScreen<Inven
                 defaultButtonNarrationText(narration);
             }
         };
-        btn.setTooltip(Tooltip.create(Component.literal("§f打开虚月饰品栏 §7[B]")));
+        btn.setTooltip(Tooltip.create(Component.literal(
+                "§f打开虚月饰品栏 §7[" + ClientTrinketUi.keyLabel() + "]")));
         addRenderableWidget(btn);
     }
 }

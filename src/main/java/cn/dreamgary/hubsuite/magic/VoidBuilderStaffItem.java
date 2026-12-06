@@ -149,7 +149,7 @@ public class VoidBuilderStaffItem extends Item {
 
         MagicEnergyData data = MagicEnergyData.of(staff);
         if (data == null || !data.isVoidGem()) {
-            sp.sendSystemMessage(Component.literal("\u00A7e塑形杖未镶嵌虚空核心（背包点击或副手拿虚空核心右键）。"), true);
+            sp.sendSystemMessage(Component.literal("\u00A7e蚀空塑形杖未镶嵌虚空晶核（背包内用虚空晶核点击镶嵌，或副手拿虚空晶核右键）。"), true);
             return InteractionResult.FAIL;
         }
 
@@ -165,7 +165,7 @@ public class VoidBuilderStaffItem extends Item {
                 || block instanceof net.minecraft.world.level.block.BedBlock
                 || block instanceof net.minecraft.world.level.block.DoorBlock
                 || block instanceof net.minecraft.world.level.block.DoublePlantBlock) {
-            sp.sendSystemMessage(Component.literal("\u00A7c蚀空塑形杖不支持放置容器、多格或方块实体方块。"), true);
+            sp.sendSystemMessage(Component.literal("\u00A7c蚀空塑形杖不支持放置容器、多格或带特殊数据的方块。"), true);
             return InteractionResult.FAIL;
         }
         int range = rangeOf(staff);
