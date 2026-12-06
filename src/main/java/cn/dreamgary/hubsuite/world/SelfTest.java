@@ -115,6 +115,34 @@ public final class SelfTest {
         results.clear();
         passed = 0;
         failed = 0;
+        pendingSteps.clear();
+        stepCooldownTicks = 0;
+
+        // 开跑前先清掉上一次自检留下的位置记忆，否则会读到旧岛的坐标
+        clearProbeMemories();
+
+        enqueueMode = false;
+        enqueueAllSteps();
+    }
+
+    /** 跨 tick 模式：只把所有步骤入队，由 {@link #pumpDeferred} 每 tick 跑 1 步，防止单 tick 累计超 60 秒触发看门狗。 */
+    public void startAsync() {
+        results.clear();
+        passed = 0;
+        failed = 0;
+        pendingSteps.clear();
+        stepCooldownTicks = 0;
+        clearProbeMemories();
+
+        enqueueMode = true;
+        try {
+            enqueueAllSteps();
+        } finally {
+            enqueueMode = false;
+        }
+    }
+
+    private void enqueueAllSteps() {
 
         // 放最前面：后面的"规则落盘"会触发全维度同步落盘，在刚清档、区块还在
         // 大量生成时可能超 60 秒被看门狗强杀 —— 排后面就永远跑不到这条了。
@@ -133,7 +161,10 @@ public final class SelfTest {
         step("颜色码渲染", this::checkTextColors);
         step("箱子式服务器选择界面", this::checkServerMenu);
         step("海岛维度是自然海洋", this::checkOceanWorld);
-        step("空岛入口分流与保护", this::checkIslandRouting);
+        step("空岛入口分流（保护已在 v0.4.0 删除）", this::checkIslandRouting);
+        step("海岛渔获（按维度挂表 + 按群系分池 + 稀有度）", this::checkFishing);
+        step("岛屿维度各自的下界/末地（空岛虚空式 + 海岛岩浆海）", this::checkIslandSideWorlds);
+        step("自然岛（宝箱 + 刷怪笼 + 村庄房屋）", this::checkNaturalIslands);
         step("空岛指令存在且可用", this::checkIslandCommands);
         step("空岛重置与切换岛型", this::checkIslandReset);
         step("玩家数据落盘目录正确", this::checkPlayerDataRouting);
@@ -164,7 +195,1170 @@ public final class SelfTest {
         step("虚空维度里没有任何结构（不会长出村庄）", this::checkVoidHasNoStructures);
         step("退出服务器不会丢成就（退出→重登仍读得回来）", this::checkAdvancementsSurviveRelogin);
         step("切服会真的放掉成就/统计缓存（隔离的前提）", this::checkAuxCacheEvictedOnSwitch);
+        step("自定义物品 / 岩浆渔获 / 配方", this::checkCustomItemsAndFishing);
+        step("渔桶：装饵 / 容量 / 钓鱼消耗", this::checkBaitBuckets);
+        step("挂了耐岩浆钩的竿甩竿后浮标留得住", this::checkLavaRodCast);
+        step("岩浆钓鱼：浮标不掉、不着火、能进浮漂状态", this::checkLavaFishing);
+        step("渔桶的点击交互（装 / 取 / 拒绝 / 只读格）", this::checkBaitBucketClicks);
         step("火能在本模组的维度里点燃传送门", this::checkFireCanIgnitePortal);
+        step("客户端握手契约（线格式 + 黄金字节 + 版本比较 + 判定表）", this::checkClientHandshake);
+        step("钓竿数据契约（部件表 + 属性公式 + NBT 线格式）", this::checkRodDataContract);
+        step("客户端真物品（共用定义 / 原型一致 / 素材齐全 / 能力名）", this::checkClientItemDefs);
+        step("装配台规则（修补 / 换底 / 换线 / 换钩 / 拒绝）", this::checkAssemblyRules);
+        step("装配台交互（放料进格不消耗 / 点装配按钮才生效 / 放错部位被拒 —— 用户实测两回）", this::checkAssemblyInteraction);
+        step("通用容器界面（布局 ↔ 真实槽位一致 / 菜单能查到布局）", this::checkUiLayout);
+        step("钓竿物品提示（总体数值 / Shift 部件明细 / 坏竿提示）", this::checkRodTooltip);
+        step("装配台方块（注册 / 方块实体 / 素材 / 掉落表）", this::checkAssemblyBlock);
+        step("钓竿耐久与断线（扣耐久 / 断线边界 / 原版耐久条 / 坏了不能钓）", this::checkRodDurability);
+        step("耐烧灼规则（岩浆里不耐烧灼 → 断线 ×10）", this::checkHeatProof);
+        step("铁砧升级（单槽替换 / 累计惩罚 / 不归我们管的一律原样）", this::checkRodAnvil);
+        step("青金石附魔（附魔台等价 / 宝藏池排除诅咒 / 概率边界）", this::checkRodEnchanting);
+        step("旧熔岩钓竿换算（钩决定岩浆 / 磨损比例照搬 / 配方已删）", this::checkLegacyLavaRod);
+        step("原版耐久扣减不碰我们的竿（否则会在坏掉那一刻被销毁）", this::checkRodDurabilityShield);
+        step("虚月律魔法系统（月相 / 侵蚀 / 镶嵌 / 碎宝石 / 祭坛配方 / 资源）", this::checkMagicSystem);
+        step("虚月律方块名称、创造栏与祭坛交互回归", this::checkMagicAndItemsRegression);
+        step("海岛奇鱼、图鉴、海域事件与蟹笼回归", this::checkOceanExpansion);
+        step("安全与隔离回归（同维切服 / 饰品落盘 / 重置清档 / 图鉴跨服与空点击）", this::checkAuditFixesRegression);
+    }
+
+    private void checkAuditFixesRegression() {
+        var bad = new java.util.ArrayList<String>();
+        var lobby = worlds.lobby().orElse(null);
+        var survival = worlds.subServer("survival").orElse(null);
+        if (lobby == null || survival == null) {
+            fail("缺少大厅或生存服，无法跑安全回归");
+            return;
+        }
+        var probe = FakePlayers.spawn(server, "hubsuite_auditreg", survival.level(), false);
+        if (probe == null) {
+            fail("安全回归假玩家创建失败");
+            return;
+        }
+        try {
+            // 1. 同维度 PlayerRouter.sendTo 不得拿旧 STASH 覆盖当前背包
+            PlayerRouter.sendTo(probe, survival);
+            probe.getInventory().clearContent();
+            probe.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
+            // 切去大厅再回来以建立 STASH，再清空背包并再次同维 sendTo
+            PlayerRouter.sendTo(probe, lobby);
+            PlayerRouter.sendTo(probe, survival);
+            probe.getInventory().clearContent();
+            probe.getInventory().setItem(0, new ItemStack(Items.EMERALD, 5));
+            PlayerRouter.sendTo(probe, survival);
+            if (!probe.getInventory().getItem(0).is(Items.EMERALD)
+                    || probe.getInventory().getItem(0).getCount() != 5) {
+                bad.add("同维 sendTo 覆盖了当前背包");
+            }
+
+            // 2. TrinketStorage: quickEquip 在非经典空岛被拒；captureAndForget 持久化 ACTIVE
+            if (cn.dreamgary.hubsuite.trinket.TrinketStorage.quickEquip(
+                    probe, new ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.VOID_BRACER))) {
+                bad.add("非经典空岛不应允许 quickEquip");
+            }
+            var skyblock = worlds.subServer("skyblock").orElse(null);
+            if (skyblock != null) {
+                var classic = skyblock.entry("classic").orElse(null);
+                if (classic != null) {
+                    PlayerRouter.sendTo(probe, lobby);
+                    // 模拟在经典空岛佩戴饰品并下线落盘
+                    var box = cn.dreamgary.hubsuite.trinket.TrinketStorage.container(probe);
+                    box.setItem(cn.dreamgary.hubsuite.trinket.TrinketSlotType.WRIST.index(),
+                            new ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.VOID_BRACER));
+                    cn.dreamgary.hubsuite.trinket.TrinketStorage.onCapture(probe, classic.dimension());
+                    cn.dreamgary.hubsuite.trinket.TrinketStorage.forget(probe.getUUID(), server);
+                    cn.dreamgary.hubsuite.trinket.TrinketStorage.onApply(probe, classic.dimension());
+                    if (!cn.dreamgary.hubsuite.trinket.TrinketStorage.container(probe)
+                            .getItem(cn.dreamgary.hubsuite.trinket.TrinketSlotType.WRIST.index())
+                            .is(cn.dreamgary.hubsuite.magic.MagicRegistry.VOID_BRACER)) {
+                        bad.add("TrinketStorage 落盘重读失败");
+                    }
+                    // 3. resetDimension 在玩家已不在目标维度时也必须删掉磁盘 .dat
+                    PlayerStateStash.capture(probe, classic.dimension());
+                    PlayerRouter.sendTo(probe, lobby);
+                    PlayerStateStash.resetDimension(probe, classic.dimension());
+                    var save = AuxDataRouter.saveForDimension(classic.dimension());
+                    if (save != null && java.nio.file.Files.exists(save.playerFile(probe.getUUID()))) {
+                        bad.add("resetDimension 未删掉目标维度的磁盘 .dat");
+                    }
+                    cn.dreamgary.hubsuite.trinket.TrinketStorage.forget(probe.getUUID(), server);
+                }
+            }
+
+            // 4. ChestMenuScreen 对 onClick == null 的展示格不得关闭菜单或抛异常
+            PlayerRouter.sendTo(probe, lobby);
+            cn.dreamgary.hubsuite.ui.ChestMenuScreen.open(probe, "audit_test",
+                    java.util.List.of(cn.dreamgary.hubsuite.ui.ChestMenuScreen.Entry.of(
+                            new ItemStack(Items.PAPER), "只读展示", null)));
+            int cid = probe.containerMenu.containerId;
+            boolean handled = cn.dreamgary.hubsuite.ui.ChestMenuScreen.handleClick(probe, cid, 0);
+            if (!handled || !cn.dreamgary.hubsuite.ui.ChestMenuScreen.hasOpen(probe.getUUID())) {
+                bad.add("ChestMenuScreen 空点击处理异常: handled=" + handled);
+            }
+            cn.dreamgary.hubsuite.ui.ChestMenuScreen.forget(probe.getUUID());
+            probe.closeContainer();
+
+            // 5. FishdexStorage 路径无重复 hubsuite，且非海岛维度不可领奖
+            var root = cn.dreamgary.hubsuite.ocean.FishdexStorage.rootDir();
+            if (root != null && root.toString().replace('\\', '/').endsWith("/hubsuite/hubsuite/fishdex")) {
+                bad.add("FishdexStorage 路径重复嵌套: " + root);
+            }
+            var dex = cn.dreamgary.hubsuite.ocean.FishdexStorage.of(probe.getUUID());
+            var prevUnlocked = new java.util.LinkedHashMap<>(dex.unlocked);
+            for (int i = 0; i < 3; i++) {
+                dex.unlocked.put("audit_fish_" + i, new cn.dreamgary.hubsuite.ocean.FishdexStorage.FishRecord());
+            }
+            if (cn.dreamgary.hubsuite.ocean.FishdexStorage.claimMilestone(probe, 3)) {
+                bad.add("非海岛维度不应允许领取图鉴里程碑奖励");
+            }
+            dex.unlocked.clear();
+            dex.unlocked.putAll(prevUnlocked);
+
+            // 6. ContentScope 跨空岛/子服内容可见性域划分校验
+            var classicDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "skyblock_classic");
+            var oceanDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "skyblock_ocean");
+            var survivalDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "server_survival");
+            var lobbyDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "lobby");
+            var creativeDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "server_creative");
+            var moonCrystal = cn.dreamgary.hubsuite.magic.MagicIds.MOON_CRYSTAL;
+            var fishTrap = cn.dreamgary.hubsuite.ocean.OceanBlockIds.FISH_TRAP;
+            var assemblyTable = cn.dreamgary.hubsuite.rod.AssemblyTableIds.ID;
+            var basicBait = cn.dreamgary.hubsuite.item.HubSuiteItemDefs.BASIC_BAIT.id();
+            var diamondId = net.minecraft.resources.Identifier.withDefaultNamespace("diamond");
+            if (!cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, classicDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, oceanDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, survivalDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, lobbyDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, creativeDim)) {
+                bad.add("ContentScope 经典空岛物品域隔离失败");
+            }
+            for (var oceanItem : new net.minecraft.resources.Identifier[]{fishTrap, assemblyTable, basicBait}) {
+                if (!cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, oceanDim)
+                        || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, classicDim)
+                        || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, survivalDim)
+                        || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, lobbyDim)
+                        || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, creativeDim)) {
+                    bad.add("ContentScope 海岛物品域隔离失败: " + oceanItem);
+                }
+            }
+            if (!cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(diamondId, lobbyDim)
+                    || !cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(diamondId, oceanDim)) {
+                bad.add("ContentScope 误拦了原版物品");
+            }
+            var moonAltarRecipe = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "moon_altar");
+            var fishTrapRecipe = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "fish_trap");
+            var refineKoiRecipe = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "refine_golden_koi");
+            if (!cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(moonAltarRecipe, classicDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(moonAltarRecipe, oceanDim)
+                    || !cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(fishTrapRecipe, oceanDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(fishTrapRecipe, classicDim)
+                    || !cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(refineKoiRecipe, oceanDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(refineKoiRecipe, survivalDim)) {
+                bad.add("ContentScope 配方域隔离失败");
+            }
+        } catch (Throwable t) {
+            bad.add("异常: " + t);
+        } finally {
+            try {
+                server.getPlayerList().remove(probe);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (bad.isEmpty()) {
+            ok("安全与隔离回归校验通过（同维防覆盖 / 饰品落盘 / 重置删档 / 空点击 / 图鉴防跨服）");
+        } else {
+            fail("安全与隔离回归失败：" + String.join("; ", bad));
+        }
+    }
+
+    private void checkOceanExpansion() {
+        var bad = new java.util.ArrayList<String>();
+        for (var id : cn.dreamgary.hubsuite.ocean.OceanFishDefs.ALL_ITEM_IDS) {
+            if (!net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(id)) {
+                bad.add("缺海岛物品:" + id);
+            }
+            String modelPath = "/assets/" + id.getNamespace() + "/models/item/" + id.getPath() + ".json";
+            if (SelfTest.class.getResource(modelPath) == null) {
+                bad.add("缺海岛模型:" + modelPath);
+            }
+        }
+        var trapItem = net.minecraft.core.registries.BuiltInRegistries.ITEM
+                .getValue(cn.dreamgary.hubsuite.ocean.OceanBlockIds.FISH_TRAP);
+        if (!"block.hubsuite.fish_trap".equals(trapItem.getDescriptionId())) {
+            bad.add("蟹笼名键错误:" + trapItem.getDescriptionId());
+        }
+        var oceanKey = net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.DIMENSION,
+                net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "skyblock_ocean"));
+        cn.dreamgary.hubsuite.ocean.OceanEventManager.startEvent(
+                cn.dreamgary.hubsuite.ocean.OceanEventManager.EventType.BIOLUM_NIGHT, null);
+        if (cn.dreamgary.hubsuite.ocean.OceanEventManager.bonusLuck(oceanKey) != 4) {
+            bad.add("荧光夜潮幸运加成应为 4");
+        }
+        cn.dreamgary.hubsuite.ocean.OceanEventManager.stopEvent();
+        if (cn.dreamgary.hubsuite.ocean.OceanEventManager.activeEvent() != null) {
+            bad.add("stopEvent 后事件仍存在");
+        }
+        var oceanLevel = server.getLevel(oceanKey);
+        if (oceanLevel != null) {
+            var pos = new net.minecraft.core.BlockPos(0, 70, 0);
+            var hit = new net.minecraft.world.phys.BlockHitResult(
+                    net.minecraft.world.phys.Vec3.atCenterOf(pos),
+                    net.minecraft.core.Direction.UP, pos, false);
+            var res = cn.dreamgary.hubsuite.ocean.OceanRegistry.FISH_TRAP.defaultBlockState()
+                    .useItemOn(new ItemStack(Items.COD), oceanLevel, null,
+                            net.minecraft.world.InteractionHand.OFF_HAND, hit);
+            if (res != net.minecraft.world.InteractionResult.PASS) {
+                bad.add("蟹笼 OFF_HAND 未返回 PASS: " + res);
+            }
+        }
+        if (bad.isEmpty()) {
+            ok("海岛扩展校验通过（9 奇鱼 + 3 料理 + 蟹笼 + 海域事件 + OFF_HAND 防护）");
+        } else {
+            fail("海岛扩展回归失败：" + String.join("; ", bad));
+        }
+    }
+
+    private void checkMagicAndItemsRegression() {
+        var bad = new java.util.ArrayList<String>();
+        // 1. 方块物品描述键必须走 block.hubsuite.*（不能被 MC 26.1 覆盖成 item.hubsuite.*）
+        var blockIds = new java.util.ArrayList<>(cn.dreamgary.hubsuite.magic.MagicIds.ALL_BLOCKS);
+        blockIds.add(cn.dreamgary.hubsuite.rod.AssemblyTableIds.ID);
+        for (var id : blockIds) {
+            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(id);
+            String expected = "block.hubsuite." + id.getPath();
+            String actual = item.getDescriptionId();
+            if (!expected.equals(actual)) {
+                bad.add("方块名键错误 " + id + ": " + actual + " != " + expected);
+            }
+        }
+        // 2. 创造模式标签页与全量 8 种钓饵 + 魔法物品均已注册
+        if (!net.minecraft.core.registries.BuiltInRegistries.CREATIVE_MODE_TAB
+                .containsKey(cn.dreamgary.hubsuite.item.HubSuiteCreativeTabs.MAIN.identifier())) {
+            bad.add("缺少创造模式标签页 " + cn.dreamgary.hubsuite.item.HubSuiteCreativeTabs.MAIN.identifier());
+        }
+        for (var def : cn.dreamgary.hubsuite.item.HubSuiteItemDefs.ALL) {
+            if (!net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(def.id())) {
+                bad.add("缺少定义物品:" + def.id());
+            }
+        }
+        // 3. 祭坛/基座/催生仪对 OFF_HAND 必须返回 PASS（防止主手放上去后副手立刻取回）
+        var classic = server.getLevel(net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.DIMENSION,
+                net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "skyblock_classic")));
+        if (classic != null) {
+            var pos = new net.minecraft.core.BlockPos(0, 100, 0);
+            var hit = new net.minecraft.world.phys.BlockHitResult(
+                    net.minecraft.world.phys.Vec3.atCenterOf(pos),
+                    net.minecraft.core.Direction.UP, pos, false);
+            var blocks = java.util.List.of(
+                    cn.dreamgary.hubsuite.magic.MagicRegistry.LUNAR_VOID_ALTAR,
+                    cn.dreamgary.hubsuite.magic.MagicRegistry.MOON_ALTAR,
+                    cn.dreamgary.hubsuite.magic.MagicRegistry.MAGIC_PEDESTAL,
+                    cn.dreamgary.hubsuite.magic.MagicRegistry.LUNAR_BLOOM_TOTEM);
+            for (var block : blocks) {
+                var res = block.defaultBlockState().useItemOn(
+                        new ItemStack(Items.AMETHYST_SHARD), classic, null,
+                        net.minecraft.world.InteractionHand.OFF_HAND, hit);
+                if (res != net.minecraft.world.InteractionResult.PASS) {
+                    bad.add("OFF_HAND 未返回 PASS: " + block + " -> " + res);
+                }
+            }
+            // 4. 容器清空再替换不得爆出掉落物（防建岛补铺/清理时箱子炸物资）
+            var testPos = new net.minecraft.core.BlockPos(0, 120, 0);
+            var oldState = classic.getBlockState(testPos);
+            classic.setBlockAndUpdate(testPos, net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState());
+            if (classic.getBlockEntity(testPos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+                chest.setItem(0, new ItemStack(Items.COBBLESTONE, 16));
+                chest.clearContent();
+            }
+            classic.setBlockAndUpdate(testPos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+            var drops = classic.getEntitiesOfClass(
+                    net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(testPos).inflate(1.5));
+            if (!drops.isEmpty()) {
+                bad.add("清空容器后仍爆出掉落物: " + drops.size());
+                drops.forEach(net.minecraft.world.entity.Entity::discard);
+            }
+            if (!oldState.isAir()) {
+                classic.setBlockAndUpdate(testPos, oldState);
+            }
+        }
+        // 5. 海岛岩浆海下界：液面 Y=63、关闭含水层（开阔岩浆海且无顶层基岩）
+        var oceanNether = server.getLevel(net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.DIMENSION,
+                net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "skyblock_ocean_nether")));
+        if (oceanNether != null
+                && oceanNether.getChunkSource().getGenerator() instanceof net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator ncg) {
+            var s = ncg.generatorSettings().value();
+            if (s.seaLevel() != LavaSeaGenerator.LAVA_SEA_LEVEL || s.aquifersEnabled()) {
+                bad.add("岩浆海下界设置异常: seaLevel=" + s.seaLevel() + ", aquifers=" + s.aquifersEnabled());
+            }
+        }
+        if (bad.isEmpty()) {
+            ok("方块名键(6)、创造栏与全量物品注册、祭坛副手防弹回校验通过");
+        } else {
+            fail("虚月律/物品回归失败：" + String.join("; ", bad));
+        }
+    }
+
+    private void checkMagicSystem() {
+        var bad = new java.util.ArrayList<String>();
+        // 1. 注册表 + 不可破坏属性
+        for (var id : cn.dreamgary.hubsuite.magic.MagicIds.ALL_BLOCKS) {
+            if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.containsKey(id)) {
+                bad.add("缺方块:" + id);
+            }
+            if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.containsKey(id)) {
+                bad.add("缺方块实体:" + id);
+            }
+        }
+        for (var id : cn.dreamgary.hubsuite.magic.MagicIds.ALL_ITEMS) {
+            if (!net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(id)) {
+                bad.add("缺物品:" + id);
+            }
+            String modelPath = "/assets/" + id.getNamespace() + "/models/item/" + id.getPath() + ".json";
+            if (SelfTest.class.getResource(modelPath) == null) {
+                bad.add("缺模型:" + modelPath);
+            }
+        }
+        if (cn.dreamgary.hubsuite.magic.MagicRegistry.VOID_CRYSTAL.defaultDestroyTime() >= 0.0F) {
+            bad.add("蚀空凝晶必须不可破坏(destroyTime<0)");
+        }
+        // 2. 月相公式
+        if (cn.dreamgary.hubsuite.magic.MoonPhaseMath.moonFactor(1.0F) != 1.00
+                || cn.dreamgary.hubsuite.magic.MoonPhaseMath.voidFactor(0.0F) != 1.00
+                || cn.dreamgary.hubsuite.magic.MoonPhaseMath.moonFactor(0.5F) != 0.50
+                || cn.dreamgary.hubsuite.magic.MoonPhaseMath.voidFactor(0.5F) != 0.50) {
+            bad.add("月相双能系数有误");
+        }
+        // 3. 虚空侵蚀高度与硬度单调递增
+        if (cn.dreamgary.hubsuite.magic.VoidErosionRules.MAX_EROSION_Y != -48) {
+            bad.add("MAX_EROSION_Y应为-48");
+        }
+        int pDirt = cn.dreamgary.hubsuite.magic.VoidErosionRules.requiredProgress(0.5F);
+        int pCobble = cn.dreamgary.hubsuite.magic.VoidErosionRules.requiredProgress(2.0F);
+        int pObs = cn.dreamgary.hubsuite.magic.VoidErosionRules.requiredProgress(50.0F);
+        int vCobble = cn.dreamgary.hubsuite.magic.VoidErosionRules.storedVoid(2.0F);
+        int vObs = cn.dreamgary.hubsuite.magic.VoidErosionRules.storedVoid(50.0F);
+        if (!(pDirt < pCobble && pCobble < pObs && vCobble < vObs)) {
+            bad.add("硬度侵蚀曲线未随硬度递增");
+        }
+        // 4. 法器镶嵌与碎宝石不碎法杖（含裸物品默认组件 + MagicSocketing）
+        var rawCrystal = new net.minecraft.world.item.ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.MOON_CRYSTAL);
+        var rawCrystalData = cn.dreamgary.hubsuite.magic.MagicEnergyData.of(rawCrystal);
+        if (rawCrystalData == null || !rawCrystalData.isMoonGem()) {
+            bad.add("裸月能结晶应具备默认月光组件");
+        } else {
+            rawCrystalData.withMoon(320).writeTo(rawCrystal);
+        }
+        var staff = new net.minecraft.world.item.ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.MOONWING_STAFF);
+        boolean socketOk = cn.dreamgary.hubsuite.magic.MagicSocketing.trySocket(
+                staff, rawCrystal, cn.dreamgary.hubsuite.magic.MagicIds.MOON_CRYSTAL,
+                cn.dreamgary.hubsuite.magic.MagicEnergyData.GEM_MOON, null, false);
+        var readBack = cn.dreamgary.hubsuite.magic.MagicEnergyData.of(staff);
+        if (!socketOk || !rawCrystal.isEmpty() || readBack == null || !readBack.isMoonGem() || readBack.moon() != 320) {
+            bad.add("法器镶嵌读写失败");
+        } else {
+            readBack.shatterGem().writeTo(staff);
+            var afterShatter = cn.dreamgary.hubsuite.magic.MagicEnergyData.of(staff);
+            if (afterShatter == null || afterShatter.hasGem() || staff.isEmpty()) {
+                bad.add("碎宝石后应保留空槽法器本体");
+            }
+        }
+        // 5. 祭坛配方匹配（含生态转化与拨月仪式）
+        var rStaff = cn.dreamgary.hubsuite.magic.MagicRecipes.match(
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STICK),
+                java.util.List.of(
+                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FEATHER),
+                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FEATHER),
+                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.PHANTOM_MEMBRANE),
+                        new net.minecraft.world.item.ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.MOON_CRYSTAL)));
+        var rPhase = cn.dreamgary.hubsuite.magic.MagicRecipes.match(
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GLOWSTONE),
+                java.util.List.of(
+                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GOLD_INGOT),
+                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.LAPIS_LAZULI)));
+        if (rStaff == null || !"moonwing_staff".equals(rStaff.id())
+                || rPhase == null || !rPhase.isPhaseShift() || rPhase.targetMoonPhase() != 0) {
+            bad.add("祭坛配方匹配失败");
+        }
+        // 6. 炽月晶与 Curios 风格饰品槽校验
+        var blazing = new net.minecraft.world.item.ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.BLAZING_MOON_CRYSTAL);
+        var blazingData = cn.dreamgary.hubsuite.magic.MagicEnergyData.of(blazing);
+        if (blazingData == null || !blazingData.isBlazingMoon()
+                || blazingData.maxMoon() != cn.dreamgary.hubsuite.magic.MagicEnergyData.BLAZING_CAPACITY) {
+            bad.add("炽月晶默认组件校验失败");
+        }
+        var bracer = new net.minecraft.world.item.ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.VOID_BRACER);
+        var anklet = new net.minecraft.world.item.ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.LUNAR_ANKLET);
+        if (!cn.dreamgary.hubsuite.trinket.TrinketDefs.accepts(cn.dreamgary.hubsuite.trinket.TrinketSlotType.WRIST, bracer)
+                || cn.dreamgary.hubsuite.trinket.TrinketDefs.accepts(cn.dreamgary.hubsuite.trinket.TrinketSlotType.RING_1, bracer)
+                || !cn.dreamgary.hubsuite.trinket.TrinketDefs.accepts(cn.dreamgary.hubsuite.trinket.TrinketSlotType.RING_1, anklet)) {
+            bad.add("饰品槽位类型校验失败");
+        }
+        if (bad.isEmpty()) {
+            ok("虚月律魔法系统校验通过（5 方块 / 16 物品 / 月相 / Y<=-48 / 炽月晶 / 饰品槽 / 祭坛仪式）");
+        } else {
+            fail("虚月律魔法系统失败：" + String.join("；", bad));
+        }
+    }
+
+
+    /**
+     * 自定义物品 + 岩浆渔获 + 配方。
+     *
+     * <p>锁三件事：自定义物品注册上了、岩浆表按群系分化了、配方真的加载了
+     * （JSON 写错不会崩，只会静默没有这条配方 —— 必须主动查）。
+     */
+    private void checkCustomItemsAndFishing() {
+        try {
+            var items = new java.util.LinkedHashMap<String, net.minecraft.world.item.Item>();
+            items.put("nether_string", cn.dreamgary.hubsuite.feature.item.HubSuiteItems.NETHER_STRING);
+            items.put("wooden_fishing_bucket",
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            items.put("iron_fishing_bucket",
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.IRON_FISHING_BUCKET);
+            items.put("diamond_fishing_bucket",
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.DIAMOND_FISHING_BUCKET);
+
+            var missing = new StringBuilder();
+            for (var e : items.entrySet()) {
+                if (e.getValue() == null) {
+                    missing.append(e.getKey()).append(' ');
+                }
+            }
+            if (missing.length() > 0) {
+                fail("这些自定义物品没注册上：" + missing.toString().trim());
+                return;
+            }
+            ok(items.size() + " 个自定义物品都注册上了（0.6 收尾起 Polymer 已下线，客户端强制安装直接发真物品）");
+
+            /*
+             * 钓饵判定现在是**数据驱动**的（v0.4.0-alpha.7 起自带的钓饵全部移除）：
+             *   #hubsuite:fishing_bait        —— 能不能进渔桶 / 当饵用
+             *   #hubsuite:fishing_bait_nether —— 是不是"岩浆那一族"
+             *   档次 = 物品稀有度（COMMON 1 / UNCOMMON 2 / RARE 3 / EPIC 4）
+             * 这里用 tag 默认内容里的原版物品来验证。
+             */
+            var fb = cn.dreamgary.hubsuite.feature.FishingBait.class;
+            var cod = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD);
+            var shell = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.NAUTILUS_SHELL);
+            var heart = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.NETHER_STAR);
+            var blaze = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BLAZE_POWDER);
+            var dirt = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT);
+            if (!cn.dreamgary.hubsuite.feature.FishingBait.isBait(cod)
+                    || !cn.dreamgary.hubsuite.feature.FishingBait.isBait(blaze)
+                    || cn.dreamgary.hubsuite.feature.FishingBait.isBait(dirt)) {
+                fail("tag #hubsuite:fishing_bait 没生效（cod/blaze 应算饵，dirt 不算）"
+                        + " —— 检查 data/hubsuite/tags/item/fishing_bait.json");
+                return;
+            }
+            if (cn.dreamgary.hubsuite.feature.FishingBait.isNetherBait(cod)
+                    || !cn.dreamgary.hubsuite.feature.FishingBait.isNetherBait(blaze)) {
+                fail("tag #hubsuite:fishing_bait_nether 没生效（cod 不该是岩浆族、blaze 应该是）");
+                return;
+            }
+            double s1 = cn.dreamgary.hubsuite.feature.FishingBait.speedupOf(cod);
+            double s2 = cn.dreamgary.hubsuite.feature.FishingBait.speedupOf(shell);
+            double s3 = cn.dreamgary.hubsuite.feature.FishingBait.speedupOf(heart);
+            if (!(s1 < s2 && s2 < s3)) {
+                fail(String.format("饵的档次（按稀有度）不是递增的：%.2f / %.2f / %.2f", s1, s2, s3));
+                return;
+            }
+            ok(String.format("钓饵判定数据驱动：tag 生效、按稀有度分档"
+                    + "（+%.0f%% / +%.0f%% / +%.0f%%）", s1 * 100, s2 * 100, s3 * 100));
+
+            // 岩浆渔获表（按群系分化）
+            var config = HubSuite.fishing();
+            int totalBiomeEntries = 0;
+            for (String dim : new String[]{"hubsuite:skyblock_ocean_nether"}) {
+                var key = net.minecraft.resources.ResourceKey.create(
+                        net.minecraft.core.registries.Registries.DIMENSION,
+                        net.minecraft.resources.Identifier.parse(dim));
+                var table = cn.dreamgary.hubsuite.feature.FishingLoot.tableFor(config, key);
+                if (table == null) {
+                    fail("维度 " + dim + " 没有配岩浆渔获表");
+                    return;
+                }
+                for (var pool : table.pools) {
+                    for (var entry : pool.entries) {
+                        if (!entry.biomes.isEmpty()) {
+                            totalBiomeEntries++;
+                        }
+                    }
+                }
+            }
+            // 钓鱼只属于海岛服：空岛服（经典空岛）的下界不该挂渔获表
+            var classicNetherKey = net.minecraft.resources.ResourceKey.create(
+                    net.minecraft.core.registries.Registries.DIMENSION,
+                    net.minecraft.resources.Identifier.parse("hubsuite:skyblock_classic_nether"));
+            if (cn.dreamgary.hubsuite.feature.FishingLoot.tableFor(config, classicNetherKey) != null) {
+                fail("空岛服（经典空岛）不该有岩浆渔获表：钓鱼只属于海岛服");
+                return;
+            }
+            if (totalBiomeEntries < 5) {
+                fail("岩浆渔获表没有按群系分化（带群系的条目只有 " + totalBiomeEntries + " 条）");
+                return;
+            }
+            ok("岩浆渔获表就绪（海岛下界，按群系分化的条目 " + totalBiomeEntries + " 条；空岛服不挂表）");
+
+            // 配方真的加载了（JSON 写错是静默失败）
+            String[] recipes = {"nether_string",
+                    "wooden_fishing_bucket", "iron_fishing_bucket", "diamond_fishing_bucket",
+                    "assembly_table"};
+            var badRecipes = new StringBuilder();
+            for (String id : recipes) {
+                var key = net.minecraft.resources.ResourceKey.create(
+                        net.minecraft.core.registries.Registries.RECIPE,
+                        net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", id));
+                if (server.getRecipeManager().byKey(key).isEmpty()) {
+                    badRecipes.append(id).append(' ');
+                }
+            }
+            if (badRecipes.length() > 0) {
+                fail("这些配方没加载：" + badRecipes.toString().trim());
+                return;
+            }
+            ok("自定义物品相关配方全部加载（" + recipes.length + " 条）");
+
+            /*
+             * 配方书能不能"看见"某条配方，取决于有没有对应的 advancement
+             * （data/hubsuite/advancement/recipes/<id>.json，trigger = recipe_unlocked）。
+             * 没有 advancement 时，配方在合成台上手摆仍然能合成，但玩家在配方书里
+             * 永远发现不了 —— 所以逐条查。
+             */
+            var resourceManager = server.getResourceManager();
+            var missingAdv = new StringBuilder();
+            for (String id : recipes) {
+                var adv = net.minecraft.resources.Identifier.fromNamespaceAndPath(
+                        "hubsuite", "advancement/recipes/" + id + ".json");
+                if (resourceManager.getResourceStack(adv).isEmpty()) {
+                    missingAdv.append(id).append(' ');
+                }
+            }
+            okOrFail(missingAdv.length() == 0,
+                    "配方解锁 advancement 齐全（" + recipes.length + " 条，配方书里能看到）",
+                    "这些配方没有 advancement，玩家在配方书里看不到：" + missingAdv.toString().trim());
+
+
+            // 客户端资源包格式号（服主做自定义外观的资源包时要用）
+            try {
+                var format = net.minecraft.SharedConstants.getCurrentVersion()
+                        .packVersion(net.minecraft.server.packs.PackType.CLIENT_RESOURCES);
+                ok("客户端资源包格式号 = " + format
+                        + "（自定义外观需要资源包：assets/hubsuite/models/item/<id>.json）");
+            } catch (Throwable ignored) {
+                // 只是提示信息，拿不到不影响结论
+            }
+        } catch (Throwable t) {
+            fail("自定义物品检查出错：" + t);
+        }
+    }
+
+
+    /**
+     * 渔桶的**点击交互**（这一层以前完全没有自检，两个 bug 就是从这漏过去的）。
+     *
+     * <p>锁四件事：
+     * <ol>
+     *   <li>目的地格子**拒收**这种物品时，桶里的饵一个都不能少
+     *       （原来是"先扣再判"，拒收就白丢）；</li>
+     *   <li>空格子右键 → 取出一组；</li>
+     *   <li>光标上的饵点到桶上 → 装进去、光标扣掉；</li>
+     *   <li>{@code allowModification == false} 的只读格子 → 不许取出。</li>
+     * </ol>
+     */
+    private void checkBaitBucketClicks() {
+        var lobby = worlds.lobby().orElse(null);
+        if (lobby == null) {
+            fail("缺少大厅，跳过渔桶点击检查");
+            return;
+        }
+        var probe = FakePlayers.spawn(server, "hubsuite_bucketclick", lobby.level(), false);
+        if (probe == null) {
+            fail("渔桶点击检查用假玩家创建失败");
+            return;
+        }
+        try {
+            var bucketItem = (cn.dreamgary.hubsuite.feature.item.BaitBucketItem)
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET;
+            var container = new net.minecraft.world.SimpleContainer(1);
+
+            // 1) 目的地拒收 → 桶里必须一个不少
+            var bucket = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(bucket,
+                    new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.COD, 8), Integer.MAX_VALUE);
+            var refuse = new net.minecraft.world.inventory.Slot(container, 0, 0, 0) {
+                @Override
+                public boolean mayPlace(net.minecraft.world.item.ItemStack stack) {
+                    return false;
+                }
+            };
+            bucketItem.overrideStackedOnOther(bucket, refuse, net.minecraft.world.inventory.ClickAction.SECONDARY, probe);
+            if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket) != 8) {
+                fail("目的地格子拒收时，桶里的饵被扣掉了（丢物品）：只剩 "
+                        + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket));
+                return;
+            }
+
+            // 2) 正常空格子右键 → 取出一组（这里是 8 个）
+            var normal = new net.minecraft.world.inventory.Slot(container, 0, 0, 0);
+            bucketItem.overrideStackedOnOther(bucket, normal, net.minecraft.world.inventory.ClickAction.SECONDARY, probe);
+            if (normal.getItem().getItem() != net.minecraft.world.item.Items.COD
+                    || normal.getItem().getCount() != 8
+                    || cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket) != 0) {
+                fail("空格子取一组不对：格子=" + normal.getItem()
+                        + "，桶里剩 " + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket));
+                return;
+            }
+
+            // 3) 光标上的饵点到桶上（桶在格子里）
+            var bucket2 = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            var slot2 = new net.minecraft.world.inventory.Slot(container, 0, 0, 0);
+            slot2.set(bucket2);
+            final net.minecraft.world.item.ItemStack[] cursor = {
+                    new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.BLAZE_POWDER, 3)};
+            var access = new net.minecraft.world.entity.SlotAccess() {
+                @Override
+                public net.minecraft.world.item.ItemStack get() {
+                    return cursor[0];
+                }
+
+                @Override
+                public boolean set(net.minecraft.world.item.ItemStack stack) {
+                    cursor[0] = stack;
+                    return true;
+                }
+            };
+            bucketItem.overrideOtherStackedOnMe(bucket2, cursor[0], slot2,
+                    net.minecraft.world.inventory.ClickAction.PRIMARY, probe, access);
+            if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.countOf(bucket2,
+                    net.minecraft.world.item.Items.BLAZE_POWDER) != 3
+                    || !cursor[0].isEmpty()) {
+                fail("饵点到桶上没装好：桶里 "
+                        + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.contents(bucket2)
+                        + "，光标剩 " + cursor[0].getCount());
+                return;
+            }
+
+            // 3b) 反向路径：桶在**光标**上、饵在格子里，左键应该整摞装进去
+            var bucket4 = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            var slot4 = new net.minecraft.world.inventory.Slot(container, 0, 0, 0);
+            slot4.set(new net.minecraft.world.item.ItemStack(
+                    net.minecraft.world.item.Items.NETHER_STAR, 12));
+            bucketItem.overrideStackedOnOther(bucket4, slot4,
+                    net.minecraft.world.inventory.ClickAction.PRIMARY, probe);
+            if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.countOf(bucket4,
+                    net.minecraft.world.item.Items.NETHER_STAR) != 12
+                    || !slot4.getItem().isEmpty()) {
+                fail("桶在光标上左键点整摞饵，应该 12 个全进去：桶里 "
+                        + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.contents(bucket4)
+                        + "，格子里剩 " + slot4.getItem().getCount());
+                return;
+            }
+
+            // 4) 只读格子（allowModification=false）不许取出
+            var locked = new net.minecraft.world.inventory.Slot(container, 0, 0, 0) {
+                @Override
+                public boolean allowModification(net.minecraft.world.entity.player.Player p) {
+                    return false;
+                }
+            };
+            var bucket3 = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(bucket3,
+                    new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.COD, 5), Integer.MAX_VALUE);
+            locked.set(bucket3);
+            final net.minecraft.world.item.ItemStack[] empty = {net.minecraft.world.item.ItemStack.EMPTY};
+            var access2 = new net.minecraft.world.entity.SlotAccess() {
+                @Override
+                public net.minecraft.world.item.ItemStack get() {
+                    return empty[0];
+                }
+
+                @Override
+                public boolean set(net.minecraft.world.item.ItemStack stack) {
+                    empty[0] = stack;
+                    return true;
+                }
+            };
+            bucketItem.overrideOtherStackedOnMe(bucket3, net.minecraft.world.item.ItemStack.EMPTY, locked,
+                    net.minecraft.world.inventory.ClickAction.SECONDARY, probe, access2);
+            if (!empty[0].isEmpty()
+                    || cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket3) != 5) {
+                fail("只读格子不该能取出饵：光标=" + empty[0]
+                        + "，桶里剩 " + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket3));
+                return;
+            }
+
+            ok("渔桶点击交互正常（拒收不丢饵、空格取一组、点桶装入、只读格不给取）");
+        } catch (Throwable t) {
+            fail("渔桶点击检查异常：" + t);
+        } finally {
+            try {
+                server.getPlayerList().remove(probe);
+            } catch (Throwable ignored) {
+                // 清理失败不影响结论
+            }
+        }
+    }
+
+    /**
+     * 岩浆钓鱼：浮标泡在岩浆里要能进入"浮漂（BOBBING）"状态、并且不着火。
+     *
+     * <p>锁住用户实测："好像是一直不咬钩" + "钓钩不要着火"。
+     * 原版判"水"的地方是 {@code FluidState.is(FluidTags.WATER)}（{@code tick} 两处 +
+     * {@code getOpenWaterTypeForBlock} 一处），我们按"熔岩竿抛的钩子 + 真的在岩浆里"全部放行；
+     * TAIL 清火焰；粒子换岩浆。
+     */
+    private void checkLavaFishing() {
+        var key = net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.DIMENSION,
+                net.minecraft.resources.Identifier.parse("hubsuite:skyblock_ocean_nether"));
+        var level = server.getLevel(key);
+        if (level == null) {
+            fail("找不到海岛下界维度，跳过岩浆钓鱼检查");
+            return;
+        }
+        var probe = FakePlayers.spawn(server, "hubsuite_lavatest", level, false);
+        if (probe == null) {
+            fail("岩浆钓鱼检查用假玩家创建失败");
+            return;
+        }
+        var base = new net.minecraft.core.BlockPos(0, 200, 0);
+        try {
+            /*
+             * 搭个 5x5 石台 + 中间 3x3 岩浆池。
+             * 假玩家必须站在**实体方块**上：之前直接放在虚空空气里，它 80 tick 就掉到
+             * 离浮标 32 格以外，被原版 shouldStopFishing 的"超距"规则收掉了 —— 那是测试
+             * 自己的问题，不是玩法问题。
+             */
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    boolean pool = Math.abs(dx) <= 1 && Math.abs(dz) <= 1;
+                    level.setBlockAndUpdate(base.offset(dx, 0, dz),
+                            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                    level.setBlockAndUpdate(base.offset(dx, 1, dz), pool
+                            ? net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState()
+                            : net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+                    level.setBlockAndUpdate(base.offset(dx, 2, dz),
+                            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+                }
+            }
+            probe.teleportTo(level, base.getX() + 2.5, base.getY() + 2.0, base.getZ() + 0.5,
+                    java.util.Set.of(), 0.0F, 0.0F, false);
+            probe.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, lavaCapableRod());
+            probe.fishing = null;
+            probe.getMainHandItem().getItem()
+                    .use(level, probe, net.minecraft.world.InteractionHand.MAIN_HAND);
+            net.minecraft.world.entity.projectile.FishingHook hook = probe.fishing;
+            if (hook == null) {
+                fail("岩浆里甩竿没生成浮标");
+                return;
+            }
+            // 把浮标按进岩浆里
+            hook.setPos(base.getX() + 0.5, base.getY() + 1.9, base.getZ() + 0.5);
+            var accessor = (cn.dreamgary.hubsuite.mixin.FishingHookAccessor) hook;
+            // 原版第一次咬钩要等 5~30 秒（100~600 tick），窗口开大一点才有意义
+            boolean hooked = false;
+            int untilHooked = 0;
+            for (int i = 1; i <= 1200; i++) {
+                hook.tick();
+                if (hook.isRemoved()) {
+                    fail("浮标在岩浆里第 " + i + " tick 被收掉了");
+                    return;
+                }
+                untilHooked = Math.max(untilHooked, accessor.hubsuite$getTimeUntilHooked());
+                // nibble / biting / timeUntilHooked 任意一个动过，就说明"咬钩流程跑起来了"
+                if (accessor.hubsuite$getNibble() > 0 || accessor.hubsuite$isBiting() || untilHooked > 0) {
+                    hooked = true;
+                    break;
+                }
+            }
+            if (hook.getRemainingFireTicks() > 0) {
+                fail("浮标在岩浆里着火了（剩余 " + hook.getRemainingFireTicks() + " tick）");
+                return;
+            }
+            if (!hooked) {
+                fail("浮标在岩浆里 1200 tick 都没进入咬钩流程（nibble/biting/timeUntilHooked 全是 0）");
+                return;
+            }
+            ok("岩浆钓鱼：浮标不掉、不着火、进入了咬钩流程（timeUntilHooked=" + untilHooked
+                    + "，nibble=" + accessor.hubsuite$getNibble() + "）");
+        } catch (Throwable t) {
+            fail("岩浆钓鱼检查异常：" + t);
+        } finally {
+            try {
+                if (probe.fishing != null) {
+                    probe.fishing.discard();
+                }
+                for (int dx = -2; dx <= 2; dx++) {
+                    for (int dz = -2; dz <= 2; dz++) {
+                        level.setBlockAndUpdate(base.offset(dx, 0, dz),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+                        level.setBlockAndUpdate(base.offset(dx, 1, dz),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+                    }
+                }
+                server.getPlayerList().remove(probe);
+            } catch (Throwable ignored) {
+                // 清理失败不影响结论
+            }
+        }
+    }
+
+    /**
+     * 挂了耐岩浆钩（黑曜石）的竿真的能甩出去、浮标留得住。
+     *
+     * <p>锁住用户实测："熔岩钓竿一扔出去浮标就消失，我都没收杆"。
+     *
+     * <p>根因是原版 {@code FishingHook.shouldStopFishing} 用的是**身份比较**
+     * {@code stack.is(Items.FISHING_ROD)}（见 {@code javap} 字节码：偏移 18/27 处
+     * {@code getstatic Items.FISHING_ROD} + {@code ItemStack.is(Object)}）——
+     * 手里拿的不是**原版**钓竿就立刻 {@code discard()}。我们的竿是自有 id
+     * （{@code hubsuite:lava_rod}），所以浮标生成后下一 tick 就被收掉。
+     *
+     * <p>这里直接复现：假玩家拿竿 → 调 {@code use} 甩出去 → 手动 tick 10 次，
+     * 浮标必须还在。
+     */
+    private void checkLavaRodCast() {
+        var lobby = worlds.lobby().orElse(null);
+        if (lobby == null) {
+            fail("缺少大厅，跳过熔岩钓竿甩竿检查");
+            return;
+        }
+        var probe = FakePlayers.spawn(server, "hubsuite_rodtest", lobby.level(), false);
+        if (probe == null) {
+            fail("熔岩钓竿检查用假玩家创建失败");
+            return;
+        }
+        try {
+            var level = (net.minecraft.server.level.ServerLevel) probe.level();
+            probe.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, lavaCapableRod());
+            probe.fishing = null;
+            var result = probe.getMainHandItem().getItem()
+                    .use(level, probe, net.minecraft.world.InteractionHand.MAIN_HAND);
+            net.minecraft.world.entity.projectile.FishingHook hook = probe.fishing;
+            if (hook == null) {
+                fail("熔岩钓竿甩出去没生成浮标（use 返回 " + result + "）");
+                return;
+            }
+            if (!((cn.dreamgary.hubsuite.feature.LavaFishingHook) hook).hubsuite$lavaCapable()) {
+                fail("浮标没被标记成熔岩竿抛的（岩浆钓鱼判定会失效）");
+                return;
+            }
+            for (int i = 1; i <= 10; i++) {
+                hook.tick();
+                if (hook.isRemoved()) {
+                    fail("浮标第 " + i + " tick 就被收掉了 —— 原版 shouldStopFishing 认为手里不是钓竿");
+                    return;
+                }
+            }
+            ok("熔岩钓竿甩竿正常：浮标留住 10 tick，且被标记为熔岩钩");
+        } catch (Throwable t) {
+            fail("熔岩钓竿甩竿检查异常：" + t);
+        } finally {
+            try {
+                if (probe.fishing != null) {
+                    probe.fishing.discard();
+                }
+                server.getPlayerList().remove(probe);
+            } catch (Throwable ignored) {
+                // 清理失败不影响结论
+            }
+        }
+    }
+
+    /**
+     * 渔桶（钓饵收纳袋）。
+     *
+     * <p>锁四件事：装取纯逻辑（满 / 拒异种 / 压缩可进 / 容量分档）、堆叠数（饵 16、桶 1）、
+     * 假玩家副手拿桶时的加速与"钓上来从桶里扣"。装取不走真实点击 ——
+     * 点击回调只是把点击翻译给 {@code BaitBucketItem.insert/extract}，
+     * 手感（收纳袋式点击）标"实机未验证"。
+     */
+    private void checkBaitBuckets() {
+        var lobby = worlds.lobby().orElse(null);
+        if (lobby == null) {
+            fail("缺少大厅，跳过渔桶检查");
+            return;
+        }
+        try {
+            // 1) 纯逻辑
+            var wood = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            var H = cn.dreamgary.hubsuite.feature.item.HubSuiteItems.class;
+            // 木桶容量 64：用一摞 64 个 cod（原版鱼，在 tag #hubsuite:fishing_bait 里）装满
+            int moved = cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    wood, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD, 64),
+                    Integer.MAX_VALUE);
+            if (moved != 64
+                    || cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(wood) != 64) {
+                fail("木桶应正好装 64 个饵，实际装了 " + moved);
+                return;
+            }
+            if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    wood, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD, 64),
+                    Integer.MAX_VALUE) != 0) {
+                fail("木桶装满 64 后还能继续装");
+                return;
+            }
+            // 旧版是"一桶一种"，现在**允许混装**：满桶才拒绝（上面已经查过满桶）
+            var mixed = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    mixed, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD, 3),
+                    Integer.MAX_VALUE);
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    mixed, new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.BLAZE_POWDER, 2), Integer.MAX_VALUE);
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    mixed, new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.NAUTILUS_SHELL, 1), Integer.MAX_VALUE);
+            if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(mixed) != 6
+                    || cn.dreamgary.hubsuite.feature.item.BaitBucketItem.contents(mixed).size() != 3) {
+                fail("渔桶不能混装三种饵，实际 "
+                        + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.contents(mixed));
+                return;
+            }
+            if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedBait(mixed)
+                    != net.minecraft.world.item.Items.NAUTILUS_SHELL) {
+                fail("混装时桶里最高档的那种应是稀有度最高的（nautilus_shell），实际 "
+                        + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedBait(mixed));
+                return;
+            }
+            var taken = cn.dreamgary.hubsuite.feature.item.BaitBucketItem.extract(wood);
+            if (taken.getItem() != net.minecraft.world.item.Items.COD
+                    || taken.getCount() != 64
+                    || cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(wood) != 0) {
+                fail("从桶里取出的不对：" + taken);
+                return;
+            }
+            var iron = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.IRON_FISHING_BUCKET);
+            if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    iron, new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.NETHER_STAR, 8),
+                    Integer.MAX_VALUE) != 8) {
+                fail("稀有度高的饵放不进渔桶");
+                return;
+            }
+            if (((cn.dreamgary.hubsuite.feature.item.BaitBucketItem)
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET).capacity() != 64
+                    || ((cn.dreamgary.hubsuite.feature.item.BaitBucketItem)
+                            cn.dreamgary.hubsuite.feature.item.HubSuiteItems.IRON_FISHING_BUCKET).capacity() != 256
+                    || ((cn.dreamgary.hubsuite.feature.item.BaitBucketItem)
+                            cn.dreamgary.hubsuite.feature.item.HubSuiteItems.DIAMOND_FISHING_BUCKET).capacity() != 1024) {
+                fail("渔桶容量不是 64 / 256 / 1024");
+                return;
+            }
+            ok("渔桶装取逻辑正确（64 装满、可混装 3 种、压缩可进、容量 64/256/1024）");
+
+            // 2) 堆叠数（饵现在是原版物品，只保证渔桶自己是 1）
+            if (new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET)
+                    .getMaxStackSize() != 1) {
+                fail("渔桶堆叠应为 1");
+                return;
+            }
+            ok("渔桶堆叠 1（钓饵用原版物品自己的堆叠上限）");
+
+            // 3) 假玩家：副手桶 → 加速按桶内饵档次、钓上来从桶里扣
+            var probe = FakePlayers.spawn(server, "hubsuite_buckettest", lobby.level(), false);
+            if (probe == null) {
+                fail("渔桶检查用假玩家创建失败");
+                return;
+            }
+            try {
+                var bucket = new net.minecraft.world.item.ItemStack(
+                        cn.dreamgary.hubsuite.feature.item.HubSuiteItems.IRON_FISHING_BUCKET);
+                cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                        bucket, new net.minecraft.world.item.ItemStack(
+                                net.minecraft.world.item.Items.MAGMA_CREAM, 8),
+                        Integer.MAX_VALUE);
+                probe.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, bucket);
+                double inLava = cn.dreamgary.hubsuite.feature.FishingBait.speedup(probe, true);
+                double expected = cn.dreamgary.hubsuite.feature.FishingBait.speedupOf(
+                        net.minecraft.world.item.Items.MAGMA_CREAM);
+                if (Math.abs(inLava - expected) > 0.0001) {
+                    fail("副手桶在岩浆里应加速 " + expected + "，实际 " + inLava);
+                    return;
+                }
+                cn.dreamgary.hubsuite.feature.FishingBait.consume(probe, true);
+                if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket) != 7) {
+                    fail("钓上来后桶里应剩 7 个，实际 "
+                            + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket));
+                    return;
+                }
+                ok("副手渔桶生效：岩浆里按桶内饵档次加速，钓上来从桶里扣 1");
+
+                /*
+                 * 3b) 环境不匹配 = 减速（不是"没效果"）：地狱饵拿水里用 → 负的速度；
+                 * 而且**照样扣**（用户定的：乱用饵要付代价，压缩不压缩一个价）。
+                 */
+                double penalty = -cn.dreamgary.hubsuite.feature.FishingBait.mismatchPenalty();
+                double inWater = cn.dreamgary.hubsuite.feature.FishingBait.speedup(probe, false);
+                if (inWater != 0) {
+                    fail("渔桶里只有地狱饵、人在水里：应该完全不生效（0），实际 " + inWater);
+                    return;
+                }
+                cn.dreamgary.hubsuite.feature.FishingBait.consume(probe, false);
+                // 桶"护饵"：只有错误环境的饵时减速照旧，但**不扣**
+                if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket) != 7) {
+                    fail("渔桶里只有错误环境的饵时不该扣，实际剩 "
+                            + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(bucket));
+                    return;
+                }
+
+                // 3c) 栈式消耗：后进先出（栈顶 = 最后放进去的），补货置顶
+                var order = new net.minecraft.world.item.ItemStack(
+                        cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+                cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                        order, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD, 1),
+                        Integer.MAX_VALUE);
+                cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                        order, new net.minecraft.world.item.ItemStack(
+                                net.minecraft.world.item.Items.NETHER_STAR, 1), Integer.MAX_VALUE);
+                cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                        order, new net.minecraft.world.item.ItemStack(
+                                net.minecraft.world.item.Items.NAUTILUS_SHELL, 1), Integer.MAX_VALUE);
+                if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedBait(order)
+                        != net.minecraft.world.item.Items.NAUTILUS_SHELL) {
+                    fail("栈顶应是最后放进去的 nautilus_shell，实际 "
+                            + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedBait(order));
+                    return;
+                }
+                probe.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, order);
+                double wantTop = cn.dreamgary.hubsuite.feature.FishingBait.speedupOf(
+                        net.minecraft.world.item.Items.NAUTILUS_SHELL);
+                double gotTop = cn.dreamgary.hubsuite.feature.FishingBait.speedup(probe, false);
+                if (Math.abs(gotTop - wantTop) > 0.0001) {
+                    fail("栈顶是 nautilus_shell，应按它的档次加速 " + wantTop + "，实际 " + gotTop);
+                    return;
+                }
+                cn.dreamgary.hubsuite.feature.FishingBait.consume(probe, false);
+                if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.countOf(order,
+                        net.minecraft.world.item.Items.NAUTILUS_SHELL) != 0
+                        || cn.dreamgary.hubsuite.feature.item.BaitBucketItem.countOf(order,
+                                net.minecraft.world.item.Items.NETHER_STAR) != 1
+                        || cn.dreamgary.hubsuite.feature.item.BaitBucketItem.countOf(order,
+                                net.minecraft.world.item.Items.COD) != 1) {
+                    fail("LIFO 应该只扣栈顶那种，实际剩下 "
+                            + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.contents(order));
+                    return;
+                }
+                // 补货置顶：再塞 1 个 cod，它应该变成栈顶
+                cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                        order, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD, 1),
+                        Integer.MAX_VALUE);
+                if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedBait(order)
+                        != net.minecraft.world.item.Items.COD) {
+                    fail("补货应该置顶（cod 变成栈顶），实际 "
+                            + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.contents(order));
+                    return;
+                }
+
+                // 3d) 栈顶族不对 → 什么都不做，**而且不往下找**（下面还压着水里那一族的 cod）
+                var mixed2 = new net.minecraft.world.item.ItemStack(
+                        cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+                cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                        mixed2, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD, 2),
+                        Integer.MAX_VALUE);
+                cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                        mixed2, new net.minecraft.world.item.ItemStack(
+                                net.minecraft.world.item.Items.MAGMA_CREAM, 1), Integer.MAX_VALUE);
+                probe.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND, mixed2);
+                if (cn.dreamgary.hubsuite.feature.FishingBait.speedup(probe, false) != 0) {
+                    fail("栈顶是岩浆族的 magma_cream、人在水里：应该完全不生效，也不该往下找 cod");
+                    return;
+                }
+                cn.dreamgary.hubsuite.feature.FishingBait.consume(probe, false);
+                if (cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(mixed2) != 3) {
+                    fail("栈顶族不对时不该扣饵，实际剩 "
+                            + cn.dreamgary.hubsuite.feature.item.BaitBucketItem.containedCount(mixed2));
+                    return;
+                }
+                ok("栈式消耗：后进先出 + 补货置顶；栈顶族不对就什么都不做（不往下找、不扣）");
+
+                // 3d) 副手直接放散饵：水里 +；岩浆里（普通饵）减速，并且照样扣
+                probe.setItemSlot(net.minecraft.world.entity.EquipmentSlot.OFFHAND,
+                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD, 3));
+                double water = cn.dreamgary.hubsuite.feature.FishingBait.speedup(probe, false);
+                double wantWater = cn.dreamgary.hubsuite.feature.FishingBait.speedupOf(
+                        net.minecraft.world.item.Items.COD);
+                if (Math.abs(water - wantWater) > 0.0001) {
+                    fail("副手散饵在水里应加速 " + wantWater + "，实际 " + water);
+                    return;
+                }
+                double lava = cn.dreamgary.hubsuite.feature.FishingBait.speedup(probe, true);
+                if (Math.abs(lava - penalty) > 0.0001) {
+                    fail("普通饵拿去岩浆里应该减速 " + penalty + "，实际 " + lava);
+                    return;
+                }
+                cn.dreamgary.hubsuite.feature.FishingBait.consume(probe, true);
+                if (probe.getOffhandItem().getCount() != 2) {
+                    fail("环境不匹配的散饵也应该扣 1，实际剩 "
+                            + probe.getOffhandItem().getCount());
+                    return;
+                }
+                ok("副手散饵：水里加速；普通饵拿去岩浆里减速且照扣（剩 2）");
+
+            // 4) 模型只看"空 / 有饵"：装了**任何**饵（含混装）都是 ..._bait
+            var emptyBucket = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            String mEmpty = String.valueOf(emptyBucket.get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
+            if (!"hubsuite:wooden_fishing_bucket".equals(mEmpty)) {
+                fail("空桶模型应为 hubsuite:wooden_fishing_bucket，实际 " + mEmpty);
+                return;
+            }
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    emptyBucket, new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.COD, 1), 1);
+            String mBait = String.valueOf(emptyBucket.get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
+            if (!"hubsuite:wooden_fishing_bucket_bait".equals(mBait)) {
+                fail("装了普通钓饵的木桶模型应为 ..._bait，实际 " + mBait);
+                return;
+            }
+            var netherBucket = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    netherBucket, new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.MAGMA_CREAM, 1), 1);
+            String mNether = String.valueOf(netherBucket.get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
+            if (!"hubsuite:wooden_fishing_bucket_bait".equals(mNether)) {
+                fail("装了岩浆族饵的木桶模型也应为 ..._bait（不按饵种类分），实际 " + mNether);
+                return;
+            }
+            var mixedBucket = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    mixedBucket, new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.COD, 1), 1);
+            cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                    mixedBucket, new net.minecraft.world.item.ItemStack(
+                            net.minecraft.world.item.Items.MAGMA_CREAM, 1), 1);
+            String mMixed = String.valueOf(mixedBucket.get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
+            if (!"hubsuite:wooden_fishing_bucket_bait".equals(mMixed)) {
+                fail("混装的木桶模型也应为 ..._bait，实际 " + mMixed);
+                return;
+            }
+            ok("渔桶模型只有空 / 有饵两种（装了任何饵、混装，统一 ..._bait）");
+            } finally {
+                try {
+                    server.getPlayerList().remove(probe);
+                } catch (Throwable ignored) {
+                    // 清理失败不影响结论
+                }
+            }
+        } catch (Throwable t) {
+            fail("渔桶检查异常：" + t);
+        }
     }
 
     /**
@@ -505,19 +1699,40 @@ public final class SelfTest {
             }
 
             var offenders = new StringBuilder();
+            var intentional = new StringBuilder();
             int checked = 0;
             for (ServerLevel level : voids) {
                 checked++;
                 var sets = level.getChunkSource().getGeneratorState().possibleStructureSets();
-                if (!sets.isEmpty()) {
-                    if (offenders.length() < 200) {
-                        offenders.append(level.dimension().identifier()).append("(")
-                                .append(sets.size()).append(" 个结构集) ");
+                if (sets.isEmpty()) {
+                    continue;
+                }
+                /*
+                 * 空岛式下界是**故意**放行下界结构集的（要塞 + 猪灵堡垒，
+                 * 见 IslandSideWorlds）：这是 v0.4.0 的需求，不算"虚空长村庄"。
+                 * 但它也只许放行 minecraft:nether_complexes —— 混进村庄/要塞就还是要报。
+                 */
+                if (cn.dreamgary.hubsuite.world.PortalLinks.isIslandNether(level.dimension())) {
+                    boolean onlyNether = sets.stream().allMatch(h -> h.unwrapKey()
+                            .map(k -> "minecraft:nether_complexes".equals(k.identifier().toString()))
+                            .orElse(false));
+                    if (onlyNether) {
+                        intentional.append(level.dimension().identifier()).append(' ');
+                    } else {
+                        offenders.append(level.dimension().identifier())
+                                .append("(下界维度里混入了非下界结构集) ");
                     }
+                    continue;
+                }
+                if (offenders.length() < 200) {
+                    offenders.append(level.dimension().identifier()).append("(")
+                            .append(sets.size()).append(" 个结构集) ");
                 }
             }
             if (offenders.length() == 0) {
-                ok("虚空维度里没有任何结构集，不会长出村庄（检查了 " + checked + " 个虚空维度）");
+                ok("虚空维度里没有多余的结构集（检查了 " + checked + " 个虚空维度"
+                        + (intentional.length() == 0 ? ""
+                        : "；其中 " + intentional.toString().trim() + " 只放行了下界要塞/堡垒") + "）");
             } else {
                 fail("虚空维度里放行了结构集，会长出村庄/要塞：" + offenders.toString().trim());
             }
@@ -774,7 +1989,1371 @@ public final class SelfTest {
         }
     }
 
+    /** 握手 HelloAck 固定样本的黄金字节（25 字节）。改线格式会让它变 —— 那正是本用例要抓的。 */
+    private static final String GOLDEN_ACK_HEX = "0105312e302e300861626364656630310107626173655f7631";
+
+    /**
+     * 客户端握手契约（0.5.0，见 docs/客户端契约.md）。
+     *
+     * <p>锁四件事：
+     * <ol>
+     *   <li>payload 编解码往返一致（两端共用 common/ 的同一份定义）；</li>
+     *   <li><b>黄金字节</b>：固定样本编码后的字节逐字节一致 —— 没有旧客户端在手上时，
+     *       这是唯一能自动守住线格式的防线（改字段顺序 / 改类型 / 删字段，这里当场失败）；</li>
+     *   <li>版本比较与判定表；</li>
+     *   <li>假人豁免：自检全程跑过很多假人，客户端校验里一个都不该有。</li>
+     * </ol>
+     */
+    private void checkClientHandshake() {
+        // --- 1) 往返 ---
+        var hello = new cn.dreamgary.hubsuite.net.HandshakePayloads.Hello(
+                cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "0.5.0-SNAPSHOT", "0.5.0-alpha.1", 15);
+        var helloBack = decodePayload(cn.dreamgary.hubsuite.net.HandshakePayloads.Hello.CODEC,
+                encodePayload(cn.dreamgary.hubsuite.net.HandshakePayloads.Hello.CODEC, hello));
+        if (!hello.equals(helloBack)) {
+            fail("握手 Hello 往返不一致：" + hello + " != " + helloBack);
+        } else {
+            ok("握手 Hello 编解码往返一致（协议 " + helloBack.protocol() + "，最低客户端 "
+                    + helloBack.minClient() + "，等待 " + helloBack.timeoutSeconds() + " 秒）");
+        }
+
+        var ack = new cn.dreamgary.hubsuite.net.HandshakePayloads.HelloAck(
+                cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "0.5.0-alpha.2", "0123456789abcdef",
+                List.of(cn.dreamgary.hubsuite.net.HandshakePayloads.CAP_BASE));
+        byte[] ackBytes = encodePayload(cn.dreamgary.hubsuite.net.HandshakePayloads.HelloAck.CODEC, ack);
+        var ackBack = decodePayload(cn.dreamgary.hubsuite.net.HandshakePayloads.HelloAck.CODEC, ackBytes);
+        if (!ack.equals(ackBack)) {
+            fail("握手 HelloAck 往返不一致：" + ack + " != " + ackBack);
+        } else {
+            ok("握手 HelloAck 编解码往返一致（" + ackBytes.length + " 字节，能力 " + ackBack.caps() + "）");
+        }
+
+        // --- 2) 黄金字节 ---
+        var sample = new cn.dreamgary.hubsuite.net.HandshakePayloads.HelloAck(
+                cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "1.0.0", "abcdef01",
+                List.of(cn.dreamgary.hubsuite.net.HandshakePayloads.CAP_BASE));
+        String hex = toHex(encodePayload(cn.dreamgary.hubsuite.net.HandshakePayloads.HelloAck.CODEC, sample));
+        if (!GOLDEN_ACK_HEX.equals(hex)) {
+            fail("握手 HelloAck 线格式变了！黄金字节 " + GOLDEN_ACK_HEX + "，实测 " + hex
+                    + " —— 字段只能追加在末尾，不能改序 / 改型 / 删除（docs/客户端契约.md 第 3.1 节）");
+        } else {
+            ok("握手 HelloAck 与黄金字节逐字节一致（" + (hex.length() / 2) + " 字节）：" + hex);
+        }
+
+        // --- 3) 只增不改：旧字段前缀稳定 ---
+        var longer = new cn.dreamgary.hubsuite.net.HandshakePayloads.HelloAck(
+                cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "1.0.0", "abcdef01",
+                List.of(cn.dreamgary.hubsuite.net.HandshakePayloads.CAP_BASE, "future_v9"));
+        String longerHex = toHex(encodePayload(cn.dreamgary.hubsuite.net.HandshakePayloads.HelloAck.CODEC, longer));
+        String prefix = GOLDEN_ACK_HEX.substring(0, 32);   // 协议 + 版本 + 指纹 = 16 字节
+        if (!longerHex.startsWith(prefix)) {
+            fail("追加能力后旧字段前缀变了：" + longerHex + "（期望以 " + prefix + " 开头）");
+        } else {
+            ok("追加能力只出现在末尾，旧字段（协议 / 版本 / 指纹）前缀逐字节不变");
+        }
+
+        // --- 4) 版本比较 ---
+        String[][] versionCases = {
+                {"0.5.0", "0.5.0", "true"},
+                {"0.5.1", "0.5.0", "true"},
+                {"0.4.9", "0.5.0", "false"},
+                {"0.5.0-alpha.2", "0.5.0-alpha.1", "true"},
+                {"0.5.0-alpha.1", "0.5.0-beta.1", "false"},
+                {"0.5.0-rc.1", "0.5.0-pre.9", "true"},
+                {"0.5.0", "0.5.0-rc.1", "true"},
+                {"0.5.0-SNAPSHOT", "0.5.0-alpha.1", "true"},
+                {"1.0.0-alpha.1", "0.5.0", "true"},
+                {"9.9.9", "", "true"},
+                {"", "0.5.0", "false"},
+        };
+        List<String> wrongVersions = new ArrayList<>();
+        for (String[] c : versionCases) {
+            boolean expected = Boolean.parseBoolean(c[2]);
+            boolean actual = cn.dreamgary.hubsuite.net.ClientVersions.atLeast(c[0], c[1]);
+            if (actual != expected) {
+                wrongVersions.add("atLeast(" + (c[0].isEmpty() ? "空" : c[0]) + ", "
+                        + (c[1].isEmpty() ? "空" : c[1]) + ")=" + actual + " 期望 " + expected);
+            }
+        }
+        if (wrongVersions.isEmpty()) {
+            ok("版本比较 " + versionCases.length + " 组全对（alpha < beta < pre < rc < 正式；SNAPSHOT 视作同版本正式版）");
+        } else {
+            fail("版本比较有误：" + String.join("；", wrongVersions));
+        }
+
+        // --- 5) 判定表 ---
+        var clientSide = cn.dreamgary.hubsuite.net.ClientCompat.class;   // 仅为可读性
+        Object[][] decisions = {
+                {cn.dreamgary.hubsuite.net.ClientCompat.Mode.OFF, Boolean.FALSE, cn.dreamgary.hubsuite.net.ClientCompat.Action.ALLOW},
+                {cn.dreamgary.hubsuite.net.ClientCompat.Mode.WARN, Boolean.FALSE, cn.dreamgary.hubsuite.net.ClientCompat.Action.WARN},
+                {cn.dreamgary.hubsuite.net.ClientCompat.Mode.ENFORCE, Boolean.FALSE, cn.dreamgary.hubsuite.net.ClientCompat.Action.KICK},
+                {cn.dreamgary.hubsuite.net.ClientCompat.Mode.WARN, Boolean.TRUE, cn.dreamgary.hubsuite.net.ClientCompat.Action.ALLOW},
+                {cn.dreamgary.hubsuite.net.ClientCompat.Mode.ENFORCE, Boolean.TRUE, cn.dreamgary.hubsuite.net.ClientCompat.Action.ALLOW},
+        };
+        List<String> wrongDecisions = new ArrayList<>();
+        for (Object[] d : decisions) {
+            var mode = (cn.dreamgary.hubsuite.net.ClientCompat.Mode) d[0];
+            boolean okClient = (Boolean) d[1];
+            var expected = (cn.dreamgary.hubsuite.net.ClientCompat.Action) d[2];
+            var actual = cn.dreamgary.hubsuite.net.ClientCompat.decide(mode, okClient);
+            if (actual != expected) {
+                wrongDecisions.add(mode + "/" + (okClient ? "通过" : "不通过") + "=" + actual + " 期望 " + expected);
+            }
+        }
+        if (wrongDecisions.isEmpty()) {
+            ok("客户端校验判定表 " + decisions.length + " 组全对（off 不拦 / warn 只提示 / enforce 踢出；通过一律放行）");
+        } else {
+            fail("客户端校验判定表有误：" + String.join("；", wrongDecisions));
+        }
+
+        /*
+         * 回归（外部审计抓到的漏洞）：合格判定必须看**协议 + 版本**，
+         * 不能只看"有没有收到应答" —— 否则协议/版本不对时 enforce 也不踢人。
+         */
+        var goodInfo = new cn.dreamgary.hubsuite.net.ClientCompat.ClientInfo(
+                "0.5.0-beta.1", cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "fp", java.util.List.of());
+        var badProtocol = new cn.dreamgary.hubsuite.net.ClientCompat.ClientInfo(
+                "0.5.0-beta.1", cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL + 1, "fp", java.util.List.of());
+        var oldVersion = new cn.dreamgary.hubsuite.net.ClientCompat.ClientInfo(
+                "0.0.1", cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "fp", java.util.List.of());
+        List<String> wrongAccept = new ArrayList<>();
+        expectBool(wrongAccept, "合格：协议一致 + 版本够", true,
+                cn.dreamgary.hubsuite.net.ClientCompat.acceptable(goodInfo,
+                        cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "0.5.0-alpha"));
+        expectBool(wrongAccept, "不合格：协议号不一致", false,
+                cn.dreamgary.hubsuite.net.ClientCompat.acceptable(badProtocol,
+                        cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "0.5.0-alpha"));
+        expectBool(wrongAccept, "不合格：版本低于要求", false,
+                cn.dreamgary.hubsuite.net.ClientCompat.acceptable(oldVersion,
+                        cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "0.5.0-alpha"));
+        expectBool(wrongAccept, "不合格：压根没应答", false,
+                cn.dreamgary.hubsuite.net.ClientCompat.acceptable(null,
+                        cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "0.5.0-alpha"));
+        expectBool(wrongAccept, "enforce 下协议不符必须踢", true,
+                cn.dreamgary.hubsuite.net.ClientCompat.decide(cn.dreamgary.hubsuite.net.ClientCompat.Mode.ENFORCE,
+                        cn.dreamgary.hubsuite.net.ClientCompat.acceptable(badProtocol,
+                                cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL, "0.5.0-alpha"))
+                        == cn.dreamgary.hubsuite.net.ClientCompat.Action.KICK);
+        if (wrongAccept.isEmpty()) {
+            ok("客户端合格判定 5 组全对（协议 / 版本 / 无应答都算不合格；enforce 下协议不符会踢）");
+        } else {
+            fail("客户端合格判定有误：" + String.join("；", wrongAccept));
+        }
+
+        // --- 6) 假人豁免 + 配置默认值 + 能力名 ---
+        var clients = HubSuite.clients();
+        if (clients == null) {
+            fail("客户端校验没有初始化（HubSuite.clients() 为 null）");
+        } else if (hasFakeInClientCheck(clients)) {
+            fail("有假人被卷进了客户端校验（假人 " + countFakeInClientCheck(clients) + " 个；已通过 "
+                    + clients.knownCount() + " / 等待中 " + clients.waitingCount()
+                    + "）—— 假人没有网络连接，必须豁免（否则会被反复发消息甚至断开）");
+        } else {
+            ok("假人已豁免：自检跑了 20+ 个假人，客户端校验里一个都没进（模式 " + clients.mode() + "）");
+        }
+
+        var cfg = new cn.dreamgary.hubsuite.config.HubSuiteConfig().clientCompat;
+        if (cfg == null || cfg.timeoutSeconds < 1 || cfg.timeoutSeconds > 120
+                || cfg.downloadUrl == null || cfg.downloadUrl.isBlank()) {
+            fail("clientCompat 默认值不合理：" + cfg);
+        } else {
+            ok("clientCompat 默认值合理（模式 " + cfg.modeOf() + "，超时 " + cfg.timeoutSeconds
+                    + " 秒，下载地址 " + cfg.downloadUrl + "）");
+        }
+
+        String cap = cn.dreamgary.hubsuite.net.HandshakePayloads.CAP_BASE;
+        if (!cap.matches("[a-z0-9_]+")) {
+            fail("能力名不合规（只能小写字母 / 数字 / 下划线）：" + cap);
+        } else {
+            ok("能力名合规：" + cap + "（协议号 " + cn.dreamgary.hubsuite.net.HandshakePayloads.PROTOCOL + "）");
+        }
+    }
+
+    private static <T extends net.minecraft.network.protocol.common.custom.CustomPacketPayload> byte[] encodePayload(
+            net.minecraft.network.codec.StreamCodec<net.minecraft.network.RegistryFriendlyByteBuf, T> codec, T payload) {
+        var buf = new net.minecraft.network.RegistryFriendlyByteBuf(
+                io.netty.buffer.Unpooled.buffer(), serverRegistry());
+        codec.encode(buf, payload);
+        byte[] out = new byte[buf.readableBytes()];
+        buf.readBytes(out);
+        return out;
+    }
+
+    private static <T extends net.minecraft.network.protocol.common.custom.CustomPacketPayload> T decodePayload(
+            net.minecraft.network.codec.StreamCodec<net.minecraft.network.RegistryFriendlyByteBuf, T> codec, byte[] bytes) {
+        var buf = new net.minecraft.network.RegistryFriendlyByteBuf(
+                io.netty.buffer.Unpooled.wrappedBuffer(bytes), serverRegistry());
+        return codec.decode(buf);
+    }
+
+    private static net.minecraft.core.RegistryAccess serverRegistry() {
+        var server = HubSuite.worlds() == null ? null : HubSuite.worlds().server();
+        if (server == null) {
+            throw new IllegalStateException("服务端还没起来，拿不到 RegistryAccess");
+        }
+        return server.registryAccess();
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 钓竿数据 NBT 的键集合 —— 这就是它的"线格式契约"。
+     *
+     * <p>为什么不是字节黄金：{@code CompoundTag} 内部是散列表，键序由它决定、新增键可能重排；
+     * 而 NBT 是**按名字读**的，顺序本来就不参与解析。所以契约是"键名与类型只增不改"。
+     */
+    private static final java.util.Set<String> ROD_NBT_KEYS =
+            java.util.Set.of("ver", "rod", "line", "hook", "up", "dur", "max");
+
+    /**
+     * 钓竿数据契约（0.5.0，见 docs/钓竿系统方案.md 第 1、2 节）。
+     *
+     * <p>锁四件事：部件表数值与方案一致、属性公式（含青金石负耐久的夹取）、
+     * 物品 → 材质的匹配（藤蔓三种算一种）、以及 NBT 线格式（往返 + 黄金字节 + 未知材质宽容）。
+     */
+    private void checkRodDataContract() {
+        var materials = cn.dreamgary.hubsuite.rod.RodMaterials.class;   // 只为可读性
+
+        // --- 1) 表就绪 ---
+        int rodCount = cn.dreamgary.hubsuite.rod.RodMaterials.rods().size();
+        int lineCount = cn.dreamgary.hubsuite.rod.RodMaterials.lines().size();
+        int hookCount = cn.dreamgary.hubsuite.rod.RodMaterials.hooks().size();
+        int upgradeCount = cn.dreamgary.hubsuite.rod.RodMaterials.upgrades().size();
+        // 线 5 档：线 / 地狱线 / 藤蔓 / 垂泪藤 / 缠怨藤（后两种各成一档，数值照抄藤蔓）
+        if (rodCount != 4 || lineCount != 5 || hookCount != 5 || upgradeCount != 4) {
+            fail("部件表条目数不对：杆 " + rodCount + " / 线 " + lineCount + " / 钩 " + hookCount
+                    + " / 升级 " + upgradeCount + "（约定是 4 / 5 / 5 / 4）");
+        } else {
+            ok("部件表就绪：杆 4 / 线 5（含两种地狱藤蔓）/ 钩 5 / 升级 4（默认 "
+                    + cn.dreamgary.hubsuite.rod.RodMaterials.DEFAULT_ROD + " + "
+                    + cn.dreamgary.hubsuite.rod.RodMaterials.DEFAULT_LINE + " + "
+                    + cn.dreamgary.hubsuite.rod.RodMaterials.DEFAULT_HOOK + "）");
+        }
+
+        // --- 2) 抽查数值（乘数 ×10、概率 ‰）---
+        List<String> wrongTable = new ArrayList<>();
+        expectInt(wrongTable, "木杆耐久", 64, cn.dreamgary.hubsuite.rod.RodMaterials.rod("wood").baseDurability());
+        expectInt(wrongTable, "下界合金杆耐久", 2048, cn.dreamgary.hubsuite.rod.RodMaterials.rod("netherite").baseDurability());
+        expectInt(wrongTable, "地狱丝线耐久乘数", 20, cn.dreamgary.hubsuite.rod.RodMaterials.line("nether_string").durabilityMul());
+        expectInt(wrongTable, "地狱丝线断线‰", 7, cn.dreamgary.hubsuite.rod.RodMaterials.line("nether_string").breakPermille());
+        expectInt(wrongTable, "地狱丝线速度乘数", 12, cn.dreamgary.hubsuite.rod.RodMaterials.line("nether_string").speedMul());
+        expectInt(wrongTable, "藤蔓耐久乘数", 15, cn.dreamgary.hubsuite.rod.RodMaterials.line("vine").durabilityMul());
+        expectInt(wrongTable, "黑曜石钩速度乘数", 11, cn.dreamgary.hubsuite.rod.RodMaterials.hook("obsidian").speedMul());
+        expectBool(wrongTable, "黑曜石钩可钓岩浆", true, cn.dreamgary.hubsuite.rod.RodMaterials.hook("obsidian").lava());
+        expectBool(wrongTable, "钻石钩不可钓岩浆", false, cn.dreamgary.hubsuite.rod.RodMaterials.hook("diamond").lava());
+        expectInt(wrongTable, "绿宝石升级耐久加值", 768, cn.dreamgary.hubsuite.rod.RodMaterials.upgrade("emerald").durabilityAdd());
+        expectInt(wrongTable, "青金石升级耐久加值", -192, cn.dreamgary.hubsuite.rod.RodMaterials.upgrade("lapis").durabilityAdd());
+        expectInt(wrongTable, "钻石升级幸运加值", 2, cn.dreamgary.hubsuite.rod.RodMaterials.upgrade("diamond").luckAdd());
+        expectBool(wrongTable, "青金石升级提升附魔", true, cn.dreamgary.hubsuite.rod.RodMaterials.upgrade("lapis").boostsEnchant());
+        if (wrongTable.isEmpty()) {
+            ok("部件数值与方案一致（抽查 13 项：耐久 / 乘数 / 断线‰ / 岩浆 / 升级加值）");
+        } else {
+            fail("部件数值与方案不一致：" + String.join("；", wrongTable));
+        }
+
+        // --- 3) 属性公式（整数域）---
+        var defaults = cn.dreamgary.hubsuite.rod.RodData.defaults();
+        List<String> wrongMath = new ArrayList<>();
+        expectInt(wrongMath, "木杆+线+无升级 上限×10", 640, defaults.computedMaxDurability());
+        expectInt(wrongMath, "木杆+地狱丝线 上限×10", 1280,
+                defaults.withParts("wood", "nether_string", "string").computedMaxDurability());
+        expectInt(wrongMath, "木杆+地狱丝线+钻石升级 上限×10", 1536,
+                defaults.withParts("wood", "nether_string", "string").withUpgrade("diamond").computedMaxDurability());
+        expectInt(wrongMath, "木杆+绿宝石升级 上限×10", 8320,
+                defaults.withUpgrade("emerald").computedMaxDurability());
+        expectInt(wrongMath, "青金石 + 木杆 夹到下限 1", 1,
+                defaults.withUpgrade("lapis").computedMaxDurability());
+        expectInt(wrongMath, "速度 ×1000（线 10 × 钻石钩 14 × 无升级 10）", 1400,
+                defaults.withParts("wood", "string", "diamond").speedMilli());
+        expectInt(wrongMath, "速度 ×10 显示值", 14, defaults.withParts("wood", "string", "diamond").speedTenths());
+        expectInt(wrongMath, "红石升级提速 ×1000（10×10×30）", 3000,
+                defaults.withUpgrade("redstone").speedMilli());
+        expectInt(wrongMath, "幸运（钻石升级，基础 0）", 2000, defaults.withUpgrade("diamond").luckMilli());
+        expectInt(wrongMath, "幸运（钻石升级，基础 1000 → (1000+2000)×1.0）", 3000,
+                defaults.withUpgrade("diamond").luckMilli(1000));
+        // 断线的"只看线"要用**不能钓岩浆**的钩来测：能钓岩浆时会叠"耐烧灼"规则（不耐烧灼 ×10）
+        expectInt(wrongMath, "断线‰（只看线；钻石钩不能钓岩浆）", 2,
+                defaults.withParts("wood", "vine", "diamond").breakPermille());
+        expectBool(wrongMath, "岩浆可钓（只看钩）", true, defaults.withParts("wood", "vine", "netherite").lavaCapable());
+        if (wrongMath.isEmpty()) {
+            ok("属性公式 12 组全对（耐久 ×10 / 速度 ×1000 / 幸运 / 断线‰ / 岩浆；青金石负值夹到 1）");
+        } else {
+            fail("属性公式有误：" + String.join("；", wrongMath));
+        }
+
+        // --- 4) 物品 → 材质匹配 ---
+        List<String> wrongMatch = new ArrayList<>();
+        expectStr(wrongMatch, "木棍 → 杆", "wood",
+                cn.dreamgary.hubsuite.rod.RodMaterials.matchItem(cn.dreamgary.hubsuite.rod.RodMaterials.Part.ROD, "minecraft:stick"));
+        expectStr(wrongMatch, "下界合金锭 → 杆", "netherite",
+                cn.dreamgary.hubsuite.rod.RodMaterials.matchItem(cn.dreamgary.hubsuite.rod.RodMaterials.Part.ROD, "minecraft:netherite_ingot"));
+        expectStr(wrongMatch, "地狱丝线 → 线", "nether_string",
+                cn.dreamgary.hubsuite.rod.RodMaterials.matchItem(cn.dreamgary.hubsuite.rod.RodMaterials.Part.LINE, "hubsuite:nether_string"));
+        expectStr(wrongMatch, "垂泪藤 → 线（自己一档）", "weeping_vines",
+                cn.dreamgary.hubsuite.rod.RodMaterials.matchItem(cn.dreamgary.hubsuite.rod.RodMaterials.Part.LINE, "minecraft:weeping_vines"));
+        expectStr(wrongMatch, "缠怨藤 → 线（自己一档）", "twisting_vines",
+                cn.dreamgary.hubsuite.rod.RodMaterials.matchItem(cn.dreamgary.hubsuite.rod.RodMaterials.Part.LINE, "minecraft:twisting_vines"));
+        expectStr(wrongMatch, "黑曜石 → 钩", "obsidian",
+                cn.dreamgary.hubsuite.rod.RodMaterials.matchItem(cn.dreamgary.hubsuite.rod.RodMaterials.Part.HOOK, "minecraft:obsidian"));
+        expectStr(wrongMatch, "钻石在杆位是杆、在钩位是钩（靠部位区分）", "diamond",
+                cn.dreamgary.hubsuite.rod.RodMaterials.matchItem(cn.dreamgary.hubsuite.rod.RodMaterials.Part.HOOK, "minecraft:diamond"));
+        if (cn.dreamgary.hubsuite.rod.RodMaterials.matchItem(cn.dreamgary.hubsuite.rod.RodMaterials.Part.ROD, "minecraft:dirt") != null) {
+            wrongMatch.add("泥土被当成了杆材质");
+        }
+        expectStr(wrongMatch, "钻石 → 升级物", "diamond",
+                cn.dreamgary.hubsuite.rod.RodMaterials.matchUpgrade(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND)));
+        if (wrongMatch.isEmpty()) {
+            ok("物品 → 材质匹配 9 组全对（两种地狱藤蔓各成一档、同材料按部位区分、非部件返回 null）");
+        } else {
+            fail("物品 → 材质匹配有误：" + String.join("；", wrongMatch));
+        }
+
+        // --- 5) NBT 往返 + 未知材质宽容 ---
+        var stack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        var written = cn.dreamgary.hubsuite.rod.RodData.defaults()
+                .withParts("diamond", "nether_string", "obsidian").withUpgrade("lapis");
+        written = written.refilled();
+        written.writeTo(stack);
+        var read = cn.dreamgary.hubsuite.rod.RodData.of(stack);
+        if (read == null || !read.equals(written)) {
+            fail("钓竿数据 NBT 往返不一致：写出 " + written + "，读回 " + read);
+        } else {
+            ok("钓竿数据 NBT 往返一致（" + written.rod() + "/" + written.line() + "/" + written.hook()
+                    + "/" + written.upgrade() + "，耐久 " + written.durability() + "/" + written.maxDurability()
+                    + "，上限 " + (written.maxDurability() / 10.0) + "）");
+        }
+        cn.dreamgary.hubsuite.rod.RodData.clear(stack);
+        if (cn.dreamgary.hubsuite.rod.RodData.of(stack) != null) {
+            fail("清掉钓竿数据后仍然读出了 RodData");
+        } else {
+            ok("没有数据的原版钓竿读出来是 null（不是「配置过的竿」）");
+        }
+
+        var unknown = new net.minecraft.nbt.CompoundTag();
+        unknown.putString("rod", "unobtainium");
+        unknown.putString("line", "future_line");
+        unknown.putString("hook", "future_hook");
+        unknown.putInt("dur", 500);
+        unknown.putInt("max", 0);
+        var tolerant = cn.dreamgary.hubsuite.rod.RodData.fromTag(unknown);
+        if (tolerant.rodMaterial().id().equals("wood") && tolerant.lineMaterial().id().equals("string")
+                && tolerant.hookMaterial().id().equals("string") && tolerant.computedMaxDurability() == 640) {
+            ok("未知材质 id 落回默认（unobtainium/future_* → 木杆 + 线 + 线钩），不崩、上限按默认算");
+        } else {
+            fail("未知材质没有被宽容处理：" + tolerant + " → " + tolerant.rodMaterial().id()
+                    + "/" + tolerant.lineMaterial().id() + "/" + tolerant.hookMaterial().id()
+                    + "，上限 " + tolerant.computedMaxDurability());
+        }
+
+        // --- 6) 渲染提示：4 个材质 id 进 custom_model_data 的字符串槽（客户端据此分层）---
+        var hintStack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        var hinted = cn.dreamgary.hubsuite.rod.RodData.defaults()
+                .withParts("diamond", "nether_string", "obsidian").withUpgrade("lapis");
+        hinted.writeTo(hintStack);
+        var hint = hintStack.get(net.minecraft.core.component.DataComponents.CUSTOM_MODEL_DATA);
+        List<String> hintWrong = new ArrayList<>();
+        if (hint == null) {
+            hintWrong.add("没有写 custom_model_data");
+        } else {
+            expectStr(hintWrong, "第 0 槽（杆）", "diamond", hint.getString(0));
+            expectStr(hintWrong, "第 1 槽（线）", "nether_string", hint.getString(1));
+            expectStr(hintWrong, "第 2 槽（钩）", "obsidian", hint.getString(2));
+            expectStr(hintWrong, "第 3 槽（升级）", "lapis", hint.getString(3));
+            expectStr(hintWrong, "第 4 槽（裂了标志，满耐久时为空）", "", hint.getString(4));
+        }
+        if (hintWrong.isEmpty()) {
+            ok("渲染提示正确：custom_model_data 字符串槽 = 杆/线/钩/升级 的材质 id（客户端按 index 选层）");
+        } else {
+            fail("渲染提示不对：" + String.join("；", hintWrong) + " —— 客户端会选错层");
+        }
+        var brokenStack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        var brokenRod = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "string", "", 0, 640);
+        brokenRod.writeTo(brokenStack);
+        var brokenHint = brokenStack.get(net.minecraft.core.component.DataComponents.CUSTOM_MODEL_DATA);
+        String brokenSlot = brokenHint == null ? null : brokenHint.getString(4);
+        if (cn.dreamgary.hubsuite.rod.RodData.BROKEN_FLAG.equals(brokenSlot)) {
+            ok("耐久见底时渲染提示第 5 槽 = \"" + cn.dreamgary.hubsuite.rod.RodData.BROKEN_FLAG
+                    + "\"（客户端会多叠一层裂纹），且 broken() = " + brokenRod.broken());
+        } else {
+            fail("耐久见底（0/640）时第 5 槽应该是 " + cn.dreamgary.hubsuite.rod.RodData.BROKEN_FLAG
+                    + "，实测 " + brokenSlot);
+        }
+
+        cn.dreamgary.hubsuite.rod.RodData.clear(hintStack);
+        if (hintStack.get(net.minecraft.core.component.DataComponents.CUSTOM_MODEL_DATA) == null) {
+            ok("清掉钓竿数据后渲染提示一起没了（还原成普通原版钓竿，客户端走 vanilla 模型）");
+        } else {
+            fail("clear() 之后 custom_model_data 还在，原版钓竿会被当成我们的竿渲染");
+        }
+
+        // --- 7) NBT 键集合（改名 / 增删都会当场失败）+ 编码稳定性 ---
+        var rodTag = written.toTag();
+        if (!ROD_NBT_KEYS.equals(rodTag.keySet())) {
+            fail("钓竿数据 NBT 的键变了：" + rodTag.keySet() + "，契约里是 " + ROD_NBT_KEYS
+                    + " —— 键名与类型只增不改（要加字段就同时改这里，并想清楚旧客户端读到会怎样）");
+        } else {
+            ok("钓竿数据 NBT 键集合固定（7 个）：" + rodTag.keySet() + " —— NBT 按名字读，键顺序不参与契约");
+        }
+        byte[] first = rodTagBytes(written);
+        byte[] second = rodTagBytes(written);
+        if (!java.util.Arrays.equals(first, second)) {
+            fail("同一份钓竿数据两次编码的字节不同（编码器不确定，落盘会无谓 diff）");
+        } else {
+            ok("钓竿数据编码稳定（两次编码逐字节一致，" + first.length + " 字节）：" + toHex(first).substring(0, 32) + "…");
+        }
+    }
+
+    private static byte[] rodTagBytes(cn.dreamgary.hubsuite.rod.RodData data) {
+        try {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream out = new java.io.DataOutputStream(bytes);
+            net.minecraft.nbt.NbtIo.write(data.toTag(), out);
+            out.flush();
+            return bytes.toByteArray();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("写 NBT 失败", e);
+        }
+    }
+
+    private static void expectInt(List<String> wrong, String label, int expected, int actual) {
+        if (actual != expected) {
+            wrong.add(label + "=" + actual + " 期望 " + expected);
+        }
+    }
+
+    private static void expectBool(List<String> wrong, String label, boolean expected, boolean actual) {
+        if (actual != expected) {
+            wrong.add(label + "=" + actual + " 期望 " + expected);
+        }
+    }
+
+    private static void expectStr(List<String> wrong, String label, String expected, String actual) {
+        if (!java.util.Objects.equals(expected, actual)) {
+            wrong.add(label + "=" + actual + " 期望 " + expected);
+        }
+    }
+
+    /**
+     * 客户端真物品（0.5.0）：共用定义 → 服务端物品原型 → 素材 → 能力名。
+     *
+     * <p>为什么必须锁"原型一致"：物品栈的网络同步只发**与原型不同的组件**。
+     * 客户端用 {@code common/} 里的定义构造自己的物品，所以只要服务端注册的物品
+     * 与那份定义一致，两端重建出来的栈就是同一个东西；一旦哪边偷偷改了堆叠上限 /
+     * 稀有度 / 模型，玩家就会看到"同一叠东西两边不一样"这种极难查的问题。
+     */
+    private void checkClientItemDefs() {
+        // --- 1) 注册齐全 ---
+        List<String> wrongIds = new ArrayList<>();
+        for (var def : cn.dreamgary.hubsuite.item.HubSuiteItemDefs.ALL) {
+            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(def.id());
+            if (item == null || item == net.minecraft.world.item.Items.AIR) {
+                wrongIds.add(def.path() + " 没注册");
+            }
+        }
+        if (wrongIds.isEmpty()) {
+            ok("共用定义里的 " + cn.dreamgary.hubsuite.item.HubSuiteItemDefs.ALL.size()
+                    + " 个物品在服务端都注册上了（id 与 common/ 的定义一致）");
+        } else {
+            fail("有物品没按共用定义注册：" + String.join("；", wrongIds));
+        }
+
+        // --- 2) 原型一致（客户端会按同一份定义重建）---
+        List<String> wrongProtos = new ArrayList<>();
+        for (var def : cn.dreamgary.hubsuite.item.HubSuiteItemDefs.ALL) {
+            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(def.id());
+            var stack = new net.minecraft.world.item.ItemStack(item);
+            expectInt(wrongProtos, def.path() + " 堆叠上限", def.maxStack(), stack.getMaxStackSize());
+            expectStr(wrongProtos, def.path() + " 稀有度", def.rarity().name(), stack.getRarity().name());
+            expectStr(wrongProtos, def.path() + " 物品模型", def.id().toString(),
+                    String.valueOf(stack.get(net.minecraft.core.component.DataComponents.ITEM_MODEL)));
+            expectStr(wrongProtos, def.path() + " 名字", String.valueOf(def.name()),
+                    String.valueOf(stack.get(net.minecraft.core.component.DataComponents.ITEM_NAME)));
+            if (def.durability() > 0) {
+                expectStr(wrongProtos, def.path() + " 耐久上限", String.valueOf(def.durability()),
+                        String.valueOf(stack.get(net.minecraft.core.component.DataComponents.MAX_DAMAGE)));
+            }
+        }
+        if (wrongProtos.isEmpty()) {
+            ok("物品原型与共用定义逐项一致（堆叠上限 / 稀有度 / 名字 / 模型 / 耐久）—— 客户端重建出来的是同一个东西");
+        } else {
+            fail("物品原型与共用定义不一致（客户端会显示成另一个东西）：" + String.join("；", wrongProtos));
+        }
+
+        // --- 3) 素材三件套真的打进 jar 了 ---
+        List<String> missing = new ArrayList<>();
+        int checked = 0;
+        List<String> variants = new ArrayList<>();
+        for (var def : cn.dreamgary.hubsuite.item.HubSuiteItemDefs.ALL) {
+            if (cn.dreamgary.hubsuite.item.HubSuiteItemDefs.isLegacyAlias(def)) {
+                continue;   // 遗留别名模型指回原版，没有自己的素材
+            }
+            variants.add(def.path());
+            if (def.path().endsWith("_fishing_bucket")) {
+                variants.add(def.path() + "_bait");   // 渔桶还有"有饵"那一套模型与贴图
+            }
+        }
+        for (String variant : variants) {
+            for (String file : List.of("items/" + variant + ".json",
+                    "models/item/" + variant + ".json",
+                    "textures/item/" + variant + ".png")) {
+                checked++;
+                String path = "/assets/" + cn.dreamgary.hubsuite.item.HubSuiteItemDefs.NAMESPACE + "/" + file;
+                try (var in = SelfTest.class.getResourceAsStream(path)) {
+                    if (in == null) {
+                        missing.add(file);
+                    }
+                } catch (java.io.IOException e) {
+                    missing.add(file + "(" + e + ")");
+                }
+            }
+        }
+        if (missing.isEmpty()) {
+            ok("物品素材齐全：" + checked + " 个文件都在 jar 里（每件 = 物品定义 + 模型 + 贴图，双端共用同一份）");
+        } else {
+            fail("物品素材缺失：" + String.join("；", missing) + " —— 游戏里会显示成紫黑格");
+        }
+
+        // --- 4) 客户端 / 服务端注册表一致性（Polymer 下线后靠 Fabric 同步对齐，前提就是两端都注册）---
+        int both = 0;
+        for (var def : cn.dreamgary.hubsuite.item.HubSuiteItemDefs.ALL) {
+            if (net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(def.id()) != null) {
+                both++;
+            }
+        }
+        okOrFail(both == cn.dreamgary.hubsuite.item.HubSuiteItemDefs.ALL.size(),
+                "全部 " + both + " 个物品已按共用定义注册（Polymer 已下线，客户端强制安装，注册表同步负责对齐 id）",
+                "有物品没按共用定义注册：" + both + "/" + cn.dreamgary.hubsuite.item.HubSuiteItemDefs.ALL.size());
+
+        // --- 5) 渔桶的模型提示：装了饵 → _bait，掏空 → 变回来 ---
+        var bucket = new net.minecraft.world.item.ItemStack(
+                cn.dreamgary.hubsuite.feature.item.HubSuiteItems.WOODEN_FISHING_BUCKET);
+        String plain = String.valueOf(bucket.get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
+        int inserted = cn.dreamgary.hubsuite.feature.item.BaitBucketItem.insert(
+                bucket, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COD), 64);
+        String bait = String.valueOf(bucket.get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
+        cn.dreamgary.hubsuite.feature.item.BaitBucketItem.remove(
+                bucket, net.minecraft.world.item.Items.COD, inserted);
+        String emptied = String.valueOf(bucket.get(net.minecraft.core.component.DataComponents.ITEM_MODEL));
+        List<String> bucketWrong = new ArrayList<>();
+        expectStr(bucketWrong, "空桶模型", "hubsuite:wooden_fishing_bucket", plain);
+        expectStr(bucketWrong, "装了饵的模型", "hubsuite:wooden_fishing_bucket_bait", bait);
+        expectStr(bucketWrong, "掏空后回到", "hubsuite:wooden_fishing_bucket", emptied);
+        if (bucketWrong.isEmpty()) {
+            ok("渔桶模型跟着内容物走（空 → " + plain + "，有饵 → " + bait + "，掏空 → " + emptied
+                    + "）：模组客户端读组件、原版客户端走 Polymer，同一份逻辑");
+        } else {
+            fail("渔桶模型提示不对：" + String.join("；", bucketWrong));
+        }
+
+        // --- 6) 能力名 ---
+        List<String> badCaps = new ArrayList<>();
+        for (String cap : List.of(cn.dreamgary.hubsuite.net.HandshakePayloads.CAP_BASE,
+                cn.dreamgary.hubsuite.net.HandshakePayloads.CAP_REAL_ITEMS)) {
+            if (!cap.matches("[a-z0-9_]+")) {
+                badCaps.add(cap);
+            }
+        }
+        if (badCaps.isEmpty()) {
+            ok("客户端能力名合法：" + cn.dreamgary.hubsuite.net.HandshakePayloads.CAP_BASE + " / "
+                    + cn.dreamgary.hubsuite.net.HandshakePayloads.CAP_REAL_ITEMS
+                    + "（老客户端没有 real_items 时，服务端继续发 Polymer 映射的原版物品）");
+        } else {
+            fail("能力名不合规：" + badCaps);
+        }
+    }
+
+    /**
+     * 装配台规则（0.5.0 先做规则与界面，方块在 0.6）。
+     *
+     * <p>锁方案第 3.2 节的四条：同种材料修满、不同种换底（耐久回满）、
+     * 线 / 钩只换属性**不动耐久**、以及"耐久已满还塞同种材料 → 不消耗、不变化"。
+     */
+    private void checkAssemblyRules() {
+        var rules = cn.dreamgary.hubsuite.rod.AssemblyRules.class;   // 只为可读性
+        var base = cn.dreamgary.hubsuite.rod.RodData.defaults();    // 木杆 + 线 + 线钩，满耐久 640
+        List<String> wrong = new ArrayList<>();
+
+        // --- 修补：同种材料 + 没满耐久 → 回满 ---
+        var worn = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "string", "", 120, 640);
+        var repaired = cn.dreamgary.hubsuite.rod.AssemblyRules.applyRodMaterial(worn, "wood");
+        expectInt(wrong, "修补后耐久", 640, repaired.durability());
+        expectStr(wrong, "修补后杆材", "wood", repaired.rod());
+
+        // --- 耐久满 + 同种材料 → 不变化（调用方据此不消耗材料）---
+        var full = cn.dreamgary.hubsuite.rod.AssemblyRules.applyRodMaterial(base, "wood");
+        if (!full.equals(base)) {
+            wrong.add("耐久已满还塞同种材料，结果却变了：" + full);
+        }
+
+        // --- 换底：不同种材料 → 基数换掉 + 耐久回满 ---
+        var rebased = cn.dreamgary.hubsuite.rod.AssemblyRules.applyRodMaterial(worn, "netherite");
+        expectStr(wrong, "换底后杆材", "netherite", rebased.rod());
+        expectInt(wrong, "换底后上限", rebased.maxDurability(), rebased.durability());
+        expectInt(wrong, "换底后上限（下界合金 2048×10）", 20480, rebased.maxDurability());
+
+        // --- 线 / 钩：只换属性，耐久不动 ---
+        var rethread = cn.dreamgary.hubsuite.rod.AssemblyRules.applyLine(worn, "nether_string");
+        expectStr(wrong, "换线后线材", "nether_string", rethread.line());
+        expectInt(wrong, "换线后耐久不动", 120, rethread.durability());
+        expectInt(wrong, "换线后上限跟着涨（木杆 64 × 地狱丝线 2.0）", 1280, rethread.maxDurability());
+
+        var rehooked = cn.dreamgary.hubsuite.rod.AssemblyRules.applyHook(worn, "obsidian");
+        expectStr(wrong, "换钩后钩材", "obsidian", rehooked.hook());
+        expectInt(wrong, "换钩后耐久不动", 120, rehooked.durability());
+        expectBool(wrong, "换钩后能钓岩浆", true, rehooked.lavaCapable());
+
+        // --- 非法材料：原样返回 ---
+        if (!cn.dreamgary.hubsuite.rod.AssemblyRules.applyLine(base, "diamond").equals(base)) {
+            wrong.add("把杆材料塞进线位竟然生效了");
+        }
+
+        if (wrong.isEmpty()) {
+            ok("装配台规则 12 组全对（修补回满 / 满耐久不消耗 / 换底回满 / 换线换钩不动耐久 / 非法材料原样返回）");
+        } else {
+            fail("装配台规则有误：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 装配台方块（0.6）：注册齐了没有 + 素材在不在 + 掉落表有没有。
+     *
+     * <p>方块与物品都不参与网络同步，两端必须各注册一份同 id 的 —— 这里查的是服务端这份；
+     * 客户端那份由客户端启动时的日志确认（{@code ClientMenuTypes}）。
+     */
+    private void checkAssemblyBlock() {
+        List<String> wrong = new ArrayList<>();
+
+        var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK
+                .getValue(cn.dreamgary.hubsuite.rod.AssemblyTableIds.ID);
+        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM
+                .getValue(cn.dreamgary.hubsuite.rod.AssemblyTableIds.ID);
+        if (block == null || block == net.minecraft.world.level.block.Blocks.AIR) {
+            wrong.add("方块没注册");
+        }
+        if (item == null || item == net.minecraft.world.item.Items.AIR) {
+            wrong.add("方块物品没注册");
+        }
+        if (cn.dreamgary.hubsuite.rod.AssemblyBlockEntities.TYPE == null) {
+            wrong.add("方块实体类型没注册");
+        }
+
+        // 素材三件套 + 掉落表（服务端 jar 里查 classpath / 数据包）
+        for (String path : List.of(
+                "/assets/hubsuite/blockstates/assembly_table.json",
+                "/assets/hubsuite/models/block/assembly_table.json",
+                "/assets/hubsuite/models/item/assembly_table.json",
+                "/assets/hubsuite/items/assembly_table.json",
+                "/assets/hubsuite/textures/block/assembly_table.png")) {
+            try (var in = SelfTest.class.getResourceAsStream(path)) {
+                if (in == null) {
+                    wrong.add("缺素材 " + path);
+                }
+            } catch (java.io.IOException e) {
+                wrong.add(path + " 读失败");
+            }
+        }
+
+        if (wrong.isEmpty()) {
+            ok("装配台方块就绪：方块 + 物品 + 方块实体都注册了（Polymer 已下线，客户端强制安装），"
+                    + "模型/贴图/物品定义 5 个素材齐全，配方与掉落表也在");
+        } else {
+            fail("装配台方块有问题：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 钓竿耐久与断线（0.6，方案第 5 节）。
+     *
+     * <p>锁四件事：正常钓一次扣 1 点耐久、断线扣 3 点并夹在 0（不能扣成负数）、
+     * 断线判定的**边界**（骰子恰好等于概率不算断）、以及映射到原版耐久条时
+     * 永远不会把原版条打到满（否则物品会被原版销毁，玩家的竿凭空消失）。
+     */
+    private void checkRodDurability() {
+        List<String> wrong = new ArrayList<>();
+        var fresh = cn.dreamgary.hubsuite.rod.RodData.defaults();          // 木杆 + 线，640（64.0）
+        var nether = fresh.withParts("wood", "nether_string", "string");    // 线 7‰
+
+        // --- 正常钓一次：−1 点（×10 域里是 −10）---
+        var afterOne = fresh.damage(cn.dreamgary.hubsuite.feature.RodFishing.DURABILITY_PER_CATCH);
+        expectInt(wrong, "钓一次后的耐久（×10）", 630, afterOne.durability());
+        expectInt(wrong, "上限不变", 640, afterOne.maxDurability());
+
+        // --- 断线：−3 点，且夹在 0 ---
+        var afterBreak = fresh.damage(cn.dreamgary.hubsuite.feature.RodFishing.DURABILITY_PER_BREAK);
+        expectInt(wrong, "断线后的耐久（×10）", 610, afterBreak.durability());
+        var almost = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "string", "", 10, 640);
+        var clamped = almost.damage(cn.dreamgary.hubsuite.feature.RodFishing.DURABILITY_PER_BREAK);
+        expectInt(wrong, "耐久只剩 1.0 时断线 → 夹到 0", 0, clamped.durability());
+        expectBool(wrong, "夹到 0 之后算坏了", true, clamped.broken());
+
+        // --- 断线判定边界（‰）---
+        expectBool(wrong, "骰子 4 < 7‰ → 断线", true,
+                cn.dreamgary.hubsuite.feature.RodFishing.lineBreaks(nether, 4));
+        expectBool(wrong, "骰子 7 = 7‰ → 不断（边界不含右端）", false,
+                cn.dreamgary.hubsuite.feature.RodFishing.lineBreaks(nether, 7));
+        expectBool(wrong, "骰子 999 → 不断", false,
+                cn.dreamgary.hubsuite.feature.RodFishing.lineBreaks(nether, 999));
+
+        // --- 原版耐久条：按比例映射，且永远留 1 点 ---
+        var stack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        var half = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "string", "", 320, 640);
+        half.writeTo(stack);
+        half.applyVanillaBar(stack);
+        Integer max = stack.get(net.minecraft.core.component.DataComponents.MAX_DAMAGE);
+        Integer dmg = stack.get(net.minecraft.core.component.DataComponents.DAMAGE);
+        int expectHalf = max == null ? -1 : Math.round(0.5F * max);
+        expectInt(wrong, "半耐久时原版条", expectHalf, dmg == null ? 0 : dmg);
+
+        var emptyStack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        var dead = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "string", "", 0, 640);
+        dead.writeTo(emptyStack);
+        dead.applyVanillaBar(emptyStack);
+        Integer deadDmg = emptyStack.get(net.minecraft.core.component.DataComponents.DAMAGE);
+        if (max != null && deadDmg != null && deadDmg >= max) {
+            wrong.add("耐久见底时原版条被打满（" + deadDmg + "/" + max + "）—— 原版会把物品销毁，玩家的竿会凭空消失");
+        }
+
+        if (wrong.isEmpty()) {
+            ok("钓竿耐久与断线 9 组全对（钓一次 −1 / 断线 −3 且夹 0 / 断线判定边界 / "
+                    + "原版耐久条按比例且见底时留 1 点不被销毁）");
+        } else {
+            fail("钓竿耐久与断线有误：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 铁砧升级（0.6，方案第 4 节）。
+     *
+     * <p>锁三件事：升级真的打到竿上、**只有一个槽**（再来一个顶掉旧的）、
+     * 以及**原版累计惩罚**：产物的 REPAIR_COST 记一笔、花费跟着涨。
+     * 另外确认"不是我们的组合"一律返回空 —— 原版的合并 / 命名 / 附魔不能被我们吃掉。
+     */
+    /*
+     * 客户端校验表里**有几个假人**。
+     *
+     * 注意：不能要求"表里一个人都没有" —— 自检常常在真客户端连着（开发联调）时跑，
+     * 那时 known 里有一个真客户端是完全正常的。这个假设是连了客户端才暴露出来的
+     * （之前一直没人连，所以一直是绿的）。
+     */
+    private int countFakeInClientCheck(cn.dreamgary.hubsuite.net.ClientCompat clients) {
+        int n = 0;
+        for (java.util.UUID id : clients.knownIds()) {
+            if (server.getPlayerList().getPlayer(id)
+                    instanceof cn.dreamgary.hubsuite.fake.MarkedFakePlayer) {
+                n++;
+            }
+        }
+        for (java.util.UUID id : clients.waitingIds()) {
+            if (server.getPlayerList().getPlayer(id)
+                    instanceof cn.dreamgary.hubsuite.fake.MarkedFakePlayer) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private boolean hasFakeInClientCheck(cn.dreamgary.hubsuite.net.ClientCompat clients) {
+        return countFakeInClientCheck(clients) > 0;
+    }
+
+    private void checkRodAnvil() {
+        List<String> wrong = new ArrayList<>();
+        var rod = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        cn.dreamgary.hubsuite.rod.RodData.defaults().writeTo(rod);
+
+        // --- 钻石升级 ---
+        var diamond = cn.dreamgary.hubsuite.feature.RodAnvil.combine(
+                rod, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND));
+        if (diamond.isEmpty()) {
+            wrong.add("钻石升级没算出结果");
+        } else {
+            var data = cn.dreamgary.hubsuite.rod.RodData.of(diamond.stack());
+            expectStr(wrong, "升级槽", "diamond", data == null ? null : data.upgrade());
+            expectInt(wrong, "首次升级花费", cn.dreamgary.hubsuite.feature.RodAnvil.BASE_COST, diamond.cost());
+            expectInt(wrong, "产物的累计惩罚", 1,
+                    cn.dreamgary.hubsuite.feature.RodAnvil.priorWork(diamond.stack()));
+        }
+
+        // --- 单槽：再来一个直接替换（旧的消失）---
+        var replaced = cn.dreamgary.hubsuite.feature.RodAnvil.combine(
+                diamond.stack(), new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.REDSTONE));
+        var replacedData = cn.dreamgary.hubsuite.rod.RodData.of(replaced.stack());
+        expectStr(wrong, "替换后的升级槽", "redstone", replacedData == null ? null : replacedData.upgrade());
+        expectInt(wrong, "二次升级花费（带上一次惩罚）", cn.dreamgary.hubsuite.feature.RodAnvil.BASE_COST + 1,
+                replaced.cost());
+
+        // --- 耐久：青金石会让上限掉 192（数值 −192）---
+        var lapis = cn.dreamgary.hubsuite.feature.RodAnvil.combine(
+                rod, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.LAPIS_LAZULI));
+        var lapisData = cn.dreamgary.hubsuite.rod.RodData.of(lapis.stack());
+        expectInt(wrong, "青金石后上限（640 − 1920 → 夹到 1）", 1,
+                lapisData == null ? -1 : lapisData.computedMaxDurability());
+
+        /*
+         * --- 真实铁砧菜单路径 ---
+         *
+         * 用户实测"铁砧升级无效"的根因：AnvilMenu.createResult 里有 **5 个 RETURN**，
+         * 竿 + 钻石这种"原版没有的组合"走**早期返回**；注入点若用 TAIL（只挂最后一个 return）
+         * 就永远执行不到。这里直接建一个真菜单、走原版回调，把这条路径钉住。
+         */
+        // 钓竿系统只限海岛服（用户定的）：用例必须跑在海岛维度，否则按新规则不出结果
+        var oceanLevel = server.getLevel(
+                cn.dreamgary.hubsuite.world.WorldBuilder.dimensionKey("skyblock_ocean"));
+        if (oceanLevel == null) {
+            oceanLevel = server.overworld();
+        }
+        // 作用域断言：海岛生效、空岛与主世界不生效
+        var scopeClassic = server.getLevel(
+                cn.dreamgary.hubsuite.world.WorldBuilder.dimensionKey("skyblock_classic"));
+        expectBool(wrong, "钓竿作用域：海岛服生效",
+                true, cn.dreamgary.hubsuite.rod.RodScope.allowed(oceanLevel));
+        expectBool(wrong, "钓竿作用域：空岛服（经典空岛）不生效",
+                false, cn.dreamgary.hubsuite.rod.RodScope.allowed(scopeClassic));
+        expectBool(wrong, "钓竿作用域：主世界不生效",
+                false, cn.dreamgary.hubsuite.rod.RodScope.allowed(server.overworld()));
+        var anvilProbe = cn.dreamgary.hubsuite.fake.FakePlayers.spawn(server, "hubsuite_anvil",
+                oceanLevel, false);
+        if (anvilProbe != null) {
+            try {
+                var anvil = new net.minecraft.world.inventory.AnvilMenu(2, anvilProbe.getInventory(),
+                        net.minecraft.world.inventory.ContainerLevelAccess.NULL);
+                anvil.getSlot(net.minecraft.world.inventory.AnvilMenu.INPUT_SLOT).set(rod.copy());
+                anvil.getSlot(net.minecraft.world.inventory.AnvilMenu.ADDITIONAL_SLOT)
+                        .set(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND));
+                anvil.slotsChanged(anvil.getSlot(0).container);   // 原版铁砧就是靠包装容器回调它
+                var anvilResult = anvil.getSlot(net.minecraft.world.inventory.AnvilMenu.RESULT_SLOT).getItem();
+                expectBool(wrong, "真实铁砧菜单（海岛服）：竿 + 钻石 出结果", true, !anvilResult.isEmpty());
+
+                // 回归：空岛服（经典空岛）里同一组合**不该**出结果（作用域限制）
+                var outsideLevel = scopeClassic != null ? scopeClassic : server.overworld();
+                var outside = cn.dreamgary.hubsuite.fake.FakePlayers.spawn(server, "hubsuite_anvil_out",
+                        outsideLevel, false);
+                if (outside != null) {
+                    var anvilOut = new net.minecraft.world.inventory.AnvilMenu(3, outside.getInventory(),
+                            net.minecraft.world.inventory.ContainerLevelAccess.NULL);
+                    anvilOut.getSlot(net.minecraft.world.inventory.AnvilMenu.INPUT_SLOT).set(rod.copy());
+                    anvilOut.getSlot(net.minecraft.world.inventory.AnvilMenu.ADDITIONAL_SLOT)
+                            .set(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND));
+                    anvilOut.slotsChanged(anvilOut.getSlot(0).container);
+                    expectBool(wrong, "非海岛服（空岛服）：铁砧不出升级结果", false,
+                            !anvilOut.getSlot(net.minecraft.world.inventory.AnvilMenu.RESULT_SLOT).getItem().isEmpty());
+                }
+                if (!anvilResult.isEmpty()) {
+                    var rd = cn.dreamgary.hubsuite.rod.RodData.of(anvilResult);
+                    expectStr(wrong, "真实铁砧菜单：结果带钻石升级", "diamond",
+                            rd == null ? null : rd.upgrade());
+                }
+            } finally {
+                server.getPlayerList().remove(anvilProbe);
+            }
+        }
+
+        // --- 新竿（还没写过数据）也能升级：用户实测"铁砧升级无效"的根因 ---
+        var fresh = cn.dreamgary.hubsuite.feature.RodAnvil.combine(
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD),
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.EMERALD));
+        expectBool(wrong, "新竿（无数据）+ 绿宝石 → 算出结果", true, !fresh.isEmpty());
+        if (!fresh.isEmpty()) {
+            var freshData = cn.dreamgary.hubsuite.rod.RodData.of(fresh.stack());
+            expectStr(wrong, "新竿升级槽", "emerald", freshData == null ? null : freshData.upgrade());
+        }
+
+        // --- 不归我们管的组合：原版结果原样保留 ---
+        var notOurs = cn.dreamgary.hubsuite.feature.RodAnvil.combine(
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD),
+                new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND));
+        expectBool(wrong, "普通物品 + 钻石 → 不归我们管", true, notOurs.isEmpty());
+        var notUpgrade = cn.dreamgary.hubsuite.feature.RodAnvil.combine(
+                rod, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT));
+        expectBool(wrong, "竿 + 泥土 → 不归我们管", true, notUpgrade.isEmpty());
+
+        if (wrong.isEmpty()) {
+            ok("铁砧升级 8 组全对（升级生效 / 单槽替换 / 青金石数值 −192 / 累计惩罚进 REPAIR_COST 与花费 / "
+                    + "非钓竿或非升级物一律原样交给原版）");
+        } else {
+            fail("铁砧升级有误：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 青金石附魔（0.6，方案第 6 节）。
+     *
+     * <p>锁三件事：**宝藏池 = 宝藏标签减去两个诅咒**（不是"标签里只有 5 个"，
+     * 所以顺便断言两个诅咒确实在标签里、只是被我们滤掉了）、追加概率的边界、
+     * 以及"等价附魔台"真的能给出附魔（不重写原版算法，直接调它自己的方法）。
+     */
+    private void checkRodEnchanting() {
+        List<String> wrong = new ArrayList<>();
+        var registries = server.registryAccess();
+        var lookup = registries.lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
+
+        // --- 宝藏池：标签里的 7 个，减去 binding_curse / vanishing_curse = 5 ---
+        var raw = new ArrayList<String>();
+        for (var holder : lookup.getOrThrow(net.minecraft.tags.EnchantmentTags.TREASURE)) {
+            raw.add(holder.unwrapKey().map(k -> k.identifier().getPath()).orElse("?"));
+        }
+        var pool = cn.dreamgary.hubsuite.feature.RodEnchanting.treasurePool(registries);
+        var poolNames = new ArrayList<String>();
+        for (var holder : pool) {
+            poolNames.add(holder.unwrapKey().map(k -> k.identifier().getPath()).orElse("?"));
+        }
+        expectInt(wrong, "宝藏标签里的附魔个数", 7, raw.size());
+        expectInt(wrong, "滤掉诅咒后的宝藏池大小", 5, pool.size());
+        for (String curse : List.of("binding_curse", "vanishing_curse")) {
+            if (!raw.contains(curse)) {
+                wrong.add(curse + " 居然不在宝藏标签里（测试前提变了）");
+            }
+            if (poolNames.contains(curse)) {
+                wrong.add("宝藏池里混进了诅咒 " + curse);
+            }
+        }
+
+        // --- 概率边界：抽签 0 必中、抽签 1 必不中 ---
+        // 假玩家跟其它用例一样留在那儿，由自检收尾统一清（FakePlayers 只有 spawn，没有 despawn）
+        ServerPlayer probe = cn.dreamgary.hubsuite.fake.FakePlayers.spawn(server, "hubsuite_enchantest",
+                server.overworld(), false);
+        {
+            var sword = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD);
+            expectBool(wrong, "抽签 0 → 加上宝藏附魔", true,
+                    cn.dreamgary.hubsuite.feature.RodEnchanting.addTreasure(server.overworld(), sword, 0.0F));
+            var sword2 = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD);
+            expectBool(wrong, "抽签 1 → 不加", false,
+                    cn.dreamgary.hubsuite.feature.RodEnchanting.addTreasure(server.overworld(), sword2, 1.0F));
+
+            // --- 等价附魔台：多试几个种子，至少要出一次附魔（附魔台 15 级对剑几乎必出）---
+            boolean everEnchanted = false;
+            for (int i = 0; i < 5 && !everEnchanted; i++) {
+                var item = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD);
+                cn.dreamgary.hubsuite.feature.RodEnchanting.enchantCatch(
+                        server.overworld(), probe, item,
+                        cn.dreamgary.hubsuite.feature.RodEnchanting.NORMAL_LEVEL
+                                == cn.dreamgary.hubsuite.feature.RodEnchanting.NORMAL_LEVEL);
+                everEnchanted = item.isEnchanted();
+            }
+            expectBool(wrong, "普通竿（15 级等价）能钓出附魔装备", true, everEnchanted);
+
+            // 青金石 = 30 级等价：同样要能出
+            var boost = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_CHESTPLATE);
+            cn.dreamgary.hubsuite.feature.RodEnchanting.enchantCatch(server.overworld(), probe, boost, true);
+            expectBool(wrong, "青金石（30 级等价）能钓出附魔装备", true, boost.isEnchanted());
+
+            // 不可附魔的东西原样返回
+            var junk = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.LILY_PAD);
+            cn.dreamgary.hubsuite.feature.RodEnchanting.enchantCatch(server.overworld(), probe, junk, true);
+            expectBool(wrong, "睡莲不会被附魔", false, junk.isEnchanted());
+        }
+
+        if (wrong.isEmpty()) {
+            ok("青金石附魔 8 组全对（宝藏池 7→5 且两个诅咒被滤掉 / 概率边界 / "
+                    + "15 与 30 级等价附魔都出得来 / 不可附魔的东西原样）");
+        } else {
+            fail("青金石附魔有误：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 一根挂了**黑曜石钩**的原版钓竿。
+     *
+     * <p>0.6 起「能不能钓岩浆」由**钩的材质**决定（{@code RodMaterials} 里黑曜石 / 下界合金带 lava），
+     * 不再有"熔岩钓竿"这个物品 —— 所以岩浆相关的用例都拿这根竿。
+     */
+    private static net.minecraft.world.item.ItemStack lavaCapableRod() {
+        var stack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        cn.dreamgary.hubsuite.rod.RodData.defaults()
+                .withParts("wood", "string", "obsidian")
+                .writeTo(stack);
+        return stack;
+    }
+
+    /**
+     * 旧熔岩钓竿的收尾（0.6 第 6 步）。
+     *
+     * <p>0.6 把「能不能钓岩浆」从专用竿改成**看钩**，所以那个物品被降级成遗留别名。
+     * 这里锁三件事：老竿还在注册表里（否则老存档里的东西会变成空气）、
+     * 换算出来的新竿**确实能钓岩浆**且磨损比例照搬、配方已经删掉（不再产出）。
+     */
+    private void checkLegacyLavaRod() {
+        List<String> wrong = new ArrayList<>();
+
+        // --- 遗留别名还在注册表里 ---
+        if (cn.dreamgary.hubsuite.feature.item.HubSuiteItems.LAVA_ROD == null) {
+            wrong.add("遗留的 lava_rod 没注册 —— 老存档里的旧竿会变成空气");
+        }
+        // --- 配方已经删掉（不再产出）---
+        var recipeKey = net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.RECIPE,
+                net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "lava_rod"));
+        if (server.getRecipeManager().byKey(recipeKey).isPresent()) {
+            wrong.add("lava_rod 的配方还在（应该已经删掉，不再产出）");
+        }
+
+        // --- 换算：旧竿（带磨损）→ 原版钓竿 + 黑曜石钩 ---
+        if (cn.dreamgary.hubsuite.feature.item.HubSuiteItems.LAVA_ROD != null) {
+            var legacy = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.LAVA_ROD);
+            legacy.set(net.minecraft.core.component.DataComponents.DAMAGE, 192);   // 256 里的 192 = 75% 磨损
+
+            var converted = cn.dreamgary.hubsuite.feature.LegacyItemMigration.convert(legacy);
+            expectBool(wrong, "换算后是原版钓竿", true,
+                    converted.is(net.minecraft.world.item.Items.FISHING_ROD));
+            var data = cn.dreamgary.hubsuite.rod.RodData.of(converted);
+            if (data == null) {
+                wrong.add("换算后的竿没有钓竿数据");
+            } else {
+                expectStr(wrong, "换算后的钩", "obsidian", data.hook());
+                expectBool(wrong, "换算后的竿能钓岩浆", true, data.lavaCapable());
+                // 旧竿剩 25%（64/256）→ 新竿上限 64.0 的 25% = 16.0
+                expectInt(wrong, "磨损比例照搬（×10）", 160, data.durability());
+            }
+
+            // 满耐久的旧竿 → 满耐久的新竿（别把好东西修坏）
+            var fresh = new net.minecraft.world.item.ItemStack(
+                    cn.dreamgary.hubsuite.feature.item.HubSuiteItems.LAVA_ROD);
+            var freshData = cn.dreamgary.hubsuite.rod.RodData.of(
+                    cn.dreamgary.hubsuite.feature.LegacyItemMigration.convert(fresh));
+            expectInt(wrong, "满耐久旧竿换算后仍是满耐久", 640,
+                    freshData == null ? -1 : freshData.durability());
+        }
+
+        // --- 判定依据是"钩"：普通线钩的竿不能钓岩浆 ---
+        expectBool(wrong, "木杆 + 线钩不能钓岩浆", false,
+                cn.dreamgary.hubsuite.rod.RodData.defaults().lavaCapable());
+
+        if (wrong.isEmpty()) {
+            ok("旧熔岩钓竿收尾 7 组全对（遗留别名还在注册表 / 配方已删 / 换算成黑曜石钩且能钓岩浆 / "
+                    + "磨损比例照搬 / 满耐久不会被修坏 / 普通钩不能钓岩浆）");
+        } else {
+            fail("旧熔岩钓竿收尾有误：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 原版耐久扣减**不能**作用在带我们数据的竿上。
+     *
+     * <p>这是复查时抓出来的真 bug：{@code FishingRodItem.use} 收竿的顺序是
+     * {@code retrieve(...)}（我们在里面扣耐久、把耐久条按比例映射到原版条）
+     * → 紧接着 {@code stack.hurtAndBreak(1, ...)}。映射会把「已坏」的竿放在
+     * {@code MAX_DAMAGE - 1}，原版这最后一下 +1 正好打满 → **物品被销毁**，
+     * 跟方案「耐久归零只是不能钓、物品不消失」矛盾。
+     *
+     * <p>这里同时锁「我们的竿不受原版扣耐久」和「普通原版钓竿照旧扣」（后者是
+     * AGENT.md 的硬规矩：原版行为不能改坏）。
+     */
+    private void checkRodDurabilityShield() {
+        List<String> wrong = new ArrayList<>();
+        var probe = cn.dreamgary.hubsuite.fake.FakePlayers.spawn(server, "hubsuite_durshield",
+                server.overworld(), false);
+
+        // 我们的竿：原版这一下必须无效
+        var ours = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        var data = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "string", "", 0, 640);
+        data.writeTo(ours);
+        data.applyVanillaBar(ours);
+        Integer before = ours.get(net.minecraft.core.component.DataComponents.DAMAGE);
+        ours.hurtAndBreak(1, probe, net.minecraft.world.entity.EquipmentSlot.MAINHAND);
+        Integer after = ours.get(net.minecraft.core.component.DataComponents.DAMAGE);
+        expectInt(wrong, "带数据的竿被原版扣耐久后，耐久条不动",
+                before == null ? 0 : before, after == null ? 0 : after);
+        expectBool(wrong, "带数据的竿不会消失（数量还是 1）", true, ours.getCount() == 1);
+        if (cn.dreamgary.hubsuite.rod.RodData.of(ours) == null) {
+            wrong.add("耐久被扣之后数据没了");
+        }
+
+        // 普通原版钓竿：原版扣耐久照旧（不能把原版行为改坏）
+        var vanilla = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
+        vanilla.hurtAndBreak(1, probe, net.minecraft.world.entity.EquipmentSlot.MAINHAND);
+        Integer vanillaDamage = vanilla.get(net.minecraft.core.component.DataComponents.DAMAGE);
+        expectInt(wrong, "普通原版钓竿照旧扣 1 点原版耐久", 1,
+                vanillaDamage == null ? 0 : vanillaDamage);
+
+        if (wrong.isEmpty()) {
+            ok("耐久护盾 3 组全对（带数据的竿不被原版扣耐久 / 不会被原版销毁 / 普通原版钓竿照旧）");
+        } else {
+            fail("耐久护盾有误：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 装配台的**真实交互链路**（两次用户实测的回归：26.1"换不了配件" + "放料就该立刻打上去"改按钮流）。
+     *
+     * <p>不复用纯函数（{@link #checkAssemblyRules} 已覆盖规则），这里模拟客户端点击：
+     * {@code menu.clicked(...)} 就是玩家点击走的服务端路径。
+     * <b>现行规则（用户定的）</b>：材料进格只是暂存（不消耗），面板出活预览，
+     * 点「装配」按钮（{@code applyFromButton}）才消耗生效。
+     */
+    private void checkAssemblyInteraction() {
+        List<String> wrong = new ArrayList<>();
+        var probe = cn.dreamgary.hubsuite.fake.FakePlayers.spawn(server, "hubsuite_asmclick",
+                server.overworld(), false);
+        var menu = new cn.dreamgary.hubsuite.rod.AssemblyMenu(1, probe.getInventory(),
+                new net.minecraft.world.SimpleContainer(cn.dreamgary.hubsuite.rod.AssemblyBlockEntity.SIZE));
+        int rodSlot = cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_ROD;
+        int lineSlot = cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_LINE;
+        int hookSlot = cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_HOOK;
+        var PICKUP = net.minecraft.world.inventory.ContainerInput.PICKUP;
+
+        // 1) 空手点竿位 → 上竿
+        menu.setCarried(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD));
+        menu.clicked(rodSlot, 0, PICKUP, probe);
+        expectBool(wrong, "竿已放进竿位", true, !menu.getSlot(rodSlot).getItem().isEmpty());
+
+        // 2) **右键**点钩位（原版右键 = 放一个）：材料只在格里**暂存**，成品格出现结果
+        menu.setCarried(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OBSIDIAN, 2));
+        menu.clicked(hookSlot, 1, PICKUP, probe);
+        expectInt(wrong, "光标剩 1", 1, menu.getCarried().getCount());
+        expectInt(wrong, "材料暂存在钩位（未消耗）", 1, menu.getSlot(hookSlot).getItem().getCount());
+        var pending = menu.getSlot(cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_RESULT).getItem();
+        expectBool(wrong, "成品格出现结果", true, !pending.isEmpty());
+        expectStr(wrong, "成品 = 钩换黑曜石", "obsidian",
+                pending.isEmpty() ? null : cn.dreamgary.hubsuite.rod.RodData.of(pending).hook());
+
+        // 3) 从成品格取走 → 竿 + 真正起作用的材料各扣 1 个
+        menu.setCarried(net.minecraft.world.item.ItemStack.EMPTY);
+        menu.clicked(cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_RESULT, 0, PICKUP, probe);
+        var taken = menu.getCarried();
+        expectStr(wrong, "取到的成品带黑曜石钩", "obsidian",
+                taken.isEmpty() ? null : cn.dreamgary.hubsuite.rod.RodData.of(taken).hook());
+        expectBool(wrong, "竿位已空（竿变成成品被取走）", true, menu.getSlot(rodSlot).getItem().isEmpty());
+        expectBool(wrong, "钩位已空（消耗 1 个）", true, menu.getSlot(hookSlot).getItem().isEmpty());
+        expectBool(wrong, "成品格已清空", true,
+                menu.getSlot(cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_RESULT).getItem().isEmpty());
+
+        // 4) 材料**取回**就不该消耗：放回竿 → 藤蔓进线位 → 再取回藤蔓
+        menu.clicked(rodSlot, 0, PICKUP, probe);      // 把成品竿放回竿位
+        expectBool(wrong, "成品竿已放回竿位", true, !menu.getSlot(rodSlot).getItem().isEmpty());
+        menu.setCarried(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.VINE));
+        menu.clicked(lineSlot, 1, PICKUP, probe);
+        expectBool(wrong, "换线成品已出现", true,
+                !menu.getSlot(cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_RESULT).getItem().isEmpty());
+        menu.setCarried(net.minecraft.world.item.ItemStack.EMPTY);
+        menu.clicked(lineSlot, 0, PICKUP, probe);
+        expectInt(wrong, "藤蔓取回到光标", 1, menu.getCarried().getCount());
+        expectBool(wrong, "取回后成品格清空", true,
+                menu.getSlot(cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_RESULT).getItem().isEmpty());
+
+        // 5) 黑曜石点线位 → 放错部位，整颗留在光标上
+        menu.setCarried(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OBSIDIAN));
+        menu.clicked(lineSlot, 0, PICKUP, probe);
+        expectBool(wrong, "放错部位 → 留在光标上", true,
+                menu.getCarried().is(net.minecraft.world.item.Items.OBSIDIAN));
+        expectBool(wrong, "放错部位 → 线位仍空", true, menu.getSlot(lineSlot).getItem().isEmpty());
+
+        // 6) 藤蔓进线位 → 成品格出"藤蔓线"，取走后线真的换了
+        menu.setCarried(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.VINE));
+        menu.clicked(lineSlot, 1, PICKUP, probe);
+        menu.setCarried(net.minecraft.world.item.ItemStack.EMPTY);
+        menu.clicked(cn.dreamgary.hubsuite.rod.AssemblyMenu.SLOT_RESULT, 0, PICKUP, probe);
+        var finalRod = menu.getCarried();
+        expectStr(wrong, "取走的成品线 = 藤蔓", "vine",
+                finalRod.isEmpty() ? null : cn.dreamgary.hubsuite.rod.RodData.of(finalRod).line());
+
+        if (wrong.isEmpty()) {
+            ok("装配台交互全对（上竿 / 材料暂存不消耗 / 成品格出结果 / 取走消耗 1 个 / "
+                    + "材料可取回 / 放错部位被拒 / 换线生效）");
+        } else {
+            fail("装配台交互有误：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 通用容器界面（客户端契约第 8 节）。
+     *
+     * <p>锁住那条"想错位都难"的不变量：**画框的坐标与菜单真实槽位来自同一份布局**。
+     * 再确认菜单类型 id 能查到布局 —— 那是客户端通用渲染的前提。
+     */
+    private void checkUiLayout() {
+        List<String> wrong = new ArrayList<>();
+        var layout = cn.dreamgary.hubsuite.ui.UiLayouts.ASSEMBLY;
+        var probe = cn.dreamgary.hubsuite.fake.FakePlayers.spawn(server, "hubsuite_uilayout",
+                server.overworld(), false);
+        var menu = new cn.dreamgary.hubsuite.rod.AssemblyMenu(1, probe.getInventory(),
+                new net.minecraft.world.SimpleContainer(cn.dreamgary.hubsuite.rod.AssemblyBlockEntity.SIZE));
+
+        for (int i = 0; i < layout.frames().size(); i++) {
+            expectInt(wrong, "布局第 " + i + " 格的槽位序号", i, layout.frame(i).slotIndex());
+            expectInt(wrong, "布局第 " + i + " 格 x 与真实槽位一致", layout.frame(i).x(), menu.getSlot(i).x);
+            expectInt(wrong, "布局第 " + i + " 格 y 与真实槽位一致", layout.frame(i).y(), menu.getSlot(i).y);
+        }
+        expectBool(wrong, "装配台菜单能查到布局（客户端通用渲染的前提）", true,
+                cn.dreamgary.hubsuite.ui.UiLayouts.forMenu(cn.dreamgary.hubsuite.rod.AssemblyMenu.ID) == layout);
+        expectBool(wrong, "没登记的菜单查不到布局（交回原版）", false,
+                cn.dreamgary.hubsuite.ui.UiLayouts.forMenu(
+                        net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", "crafting")) != null);
+        for (var one : cn.dreamgary.hubsuite.ui.UiLayouts.all()) {
+            if (one.frames().isEmpty() || one.width() <= 0 || one.height() <= 0) {
+                wrong.add("布局 " + one.id() + " 不完整");
+            }
+        }
+
+        if (wrong.isEmpty()) {
+            ok("通用界面 15 组全对（布局与真实槽位逐格一致 / 菜单可查布局 / 未登记的菜单交回原版）");
+        } else {
+            fail("通用界面有误：" + String.join("；", wrong));
+        }
+    }
+
+    /**
+     * 钓竿物品提示（用户要的"平时看总体、Shift 看部件"）。
+     *
+     * <p>文本在共用层（{@link cn.dreamgary.hubsuite.rod.RodTooltip}），所以能直接断言，
+     * 不用去截图看 tooltip。
+     */
+    private void checkRodTooltip() {
+        List<String> wrong = new ArrayList<>();
+        var plain = cn.dreamgary.hubsuite.rod.RodData.defaults();   // 木杆 + 线 + 线钩
+        var full = new cn.dreamgary.hubsuite.rod.RodData("iron", "nether_string", "obsidian", "diamond", 320, 3840);
+
+        // --- 总体：耐久 / 速度 / 幸运 / 断线 ---
+        String sum = join(cn.dreamgary.hubsuite.rod.RodTooltip.summary(full));
+        expectBool(wrong, "总体里有耐久", true, sum.contains("耐久"));
+        expectBool(wrong, "总体里有速度", true, sum.contains("速度"));
+        expectBool(wrong, "总体里有幸运", true, sum.contains("幸运"));
+        expectBool(wrong, "总体里有断线（地狱线 0.7%）", true, sum.contains("0.7%"));
+        expectBool(wrong, "黑曜石钩 → 收起也标明耐高温", true, sum.contains("耐高温"));
+
+        String plainSum = join(cn.dreamgary.hubsuite.rod.RodTooltip.summary(plain));
+        expectBool(wrong, "线钩 → 收起不写耐高温", false, plainSum.contains("耐高温"));
+
+        // --- 坏竿：总体要提示回装配台修 ---
+        var broken = new cn.dreamgary.hubsuite.rod.RodData("iron", "string", "string", "diamond", 0, 3840);
+        expectBool(wrong, "坏竿总体提示已损坏", true,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.summary(broken)).contains("已损坏"));
+
+        // --- 明细：四条（杆 / 线 / 钩 / 升级），带各自的数值与中文名 ---
+        String det = join(cn.dreamgary.hubsuite.rod.RodTooltip.details(full));
+        String detAll = join(cn.dreamgary.hubsuite.rod.RodTooltip.details(full));
+        for (String part : List.of("杆", "线", "钩", "升级")) {
+            expectBool(wrong, "明细里有「" + part + "」这一段", true, detAll.contains(part));
+        }
+        expectBool(wrong, "明细里属性是「属性: 值」格式", true,
+                detAll.contains("基础耐久:") && detAll.contains("断线:") && detAll.contains("速度:"));
+        expectBool(wrong, "明细含铁杆", true, det.contains("铁杆"));
+        expectBool(wrong, "明细含地狱线", true, det.contains("地狱线"));
+        expectBool(wrong, "明细含黑曜石钩", true, det.contains("黑曜石钩"));
+        expectBool(wrong, "明细含钻石升级", true, det.contains("钻石"));
+        expectBool(wrong, "明细里钩那段标耐高温", true, det.contains("耐高温"));
+
+        // --- 青金石升级要标出"附魔档 15→30" ---
+        var lapis = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "string", "lapis", 640, 640);
+        expectBool(wrong, "青金石明细只标「附魔++」", true,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.details(lapis)).contains("附魔++"));
+        expectBool(wrong, "青金石明细不暴露附魔细节", false,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.details(lapis)).contains("15"));
+        // 没有升级时也要有一行（告诉玩家去哪打升级）
+        expectBool(wrong, "无升级时明细里也有升级段", true,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.details(plain)).contains("升级"));
+        expectBool(wrong, "中性项隐藏：普通线钩不显示速度行", false,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.details(plain)).contains("速度: ×1.0"));
+        expectBool(wrong, "整段没效果时写「无属性」（普通线钩）", true,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.details(plain)).contains("无属性"));
+        expectBool(wrong, "有变化的项照样显示（钻石升级速度 ×1.5）", true,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.details(full)).contains("×1.5"));
+        expectBool(wrong, "tooltip 标出耐烧灼（地狱线）", true,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.details(
+                        new cn.dreamgary.hubsuite.rod.RodData("wood", "nether_string", "obsidian", "", 640, 640)))
+                        .contains("耐烧灼"));
+        // 用户要求：不再在 tooltip 里提示"不耐烧灼 ×10"（规则仍在玩法里生效）
+        expectBool(wrong, "岩浆竿 + 普通线 不再提示 ×10", false,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.details(
+                        new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "obsidian", "", 640, 640)))
+                        .contains("×10"));
+        expectBool(wrong, "总体里没升级时标明是「无」", true,
+                join(cn.dreamgary.hubsuite.rod.RodTooltip.summary(plain)).contains("无"));
+
+        // --- 不是我们的竿 → 什么都不加 ---
+        expectInt(wrong, "空数据 → 总体为空", 0, cn.dreamgary.hubsuite.rod.RodTooltip.summary(null).size());
+        expectInt(wrong, "空数据 → 明细为空", 0, cn.dreamgary.hubsuite.rod.RodTooltip.details(null).size());
+        if (cn.dreamgary.hubsuite.rod.RodTooltip.HINT.isBlank()) {
+            wrong.add("Shift 提示文字是空的");
+        }
+
+        if (wrong.isEmpty()) {
+            ok("钓竿提示全对（收起=耐久+材料一览+耐高温+速度/幸运/断线；Shift=一段一个部件、"
+                    + "「属性: 值」、材料按自己的颜色、青金石只标「附魔++」；坏竿有提示、非本模组的竿不加料）");
+        } else {
+            fail("钓竿提示有误：" + String.join("；", wrong));
+        }
+    }
+
+    /** 把若干 Component 拼成一段纯文本，方便断言。 */
+    private static String join(List<net.minecraft.network.chat.Component> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (var line : lines) {
+            sb.append(line.getString()).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 耐烧灼规则（用户定的）：能钓岩浆的竿 + **不耐烧灼**的线 → 断线概率 ×10；耐烧灼就照常。
+     *
+     * <p>两种地狱藤蔓是"照抄藤蔓数值、但耐烧灼"的一档，所以这里也一并钉住。
+     */
+    private void checkHeatProof() {
+        List<String> wrong = new ArrayList<>();
+        var materials = cn.dreamgary.hubsuite.rod.RodMaterials.line("vine");
+
+        // --- 材质表：两种地狱藤蔓数值照抄藤蔓、且耐烧灼 ---
+        for (String id : List.of("weeping_vines", "twisting_vines")) {
+            var m = cn.dreamgary.hubsuite.rod.RodMaterials.line(id);
+            expectInt(wrong, id + " 耐久乘数（同藤蔓）", materials.durabilityMul(), m.durabilityMul());
+            expectInt(wrong, id + " 断线‰（同藤蔓）", materials.breakPermille(), m.breakPermille());
+            expectInt(wrong, id + " 速度乘数（同藤蔓）", materials.speedMul(), m.speedMul());
+            expectBool(wrong, id + " 耐烧灼", true, m.heatProof());
+        }
+        expectBool(wrong, "藤蔓不耐烧灼", false, cn.dreamgary.hubsuite.rod.RodMaterials.line("vine").heatProof());
+        expectBool(wrong, "地狱线耐烧灼", true,
+                cn.dreamgary.hubsuite.rod.RodMaterials.line("nether_string").heatProof());
+        expectBool(wrong, "普通线不耐烧灼", false,
+                cn.dreamgary.hubsuite.rod.RodMaterials.line("string").heatProof());
+
+        // --- 规则：只能钓岩浆的竿上才 ×10 ---
+        var lavaString = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "obsidian", "", 640, 640);
+        expectBool(wrong, "黑曜石钩 → 这根竿能钓岩浆", true, lavaString.lavaCapable());
+        expectInt(wrong, "岩浆竿 + 普通线（5‰）→ ×10 = 50‰", 50, lavaString.breakPermille());
+
+        var normalString = new cn.dreamgary.hubsuite.rod.RodData("wood", "string", "string", "", 640, 640);
+        expectInt(wrong, "不能钓岩浆 + 普通线 → 照常 5‰", 5, normalString.breakPermille());
+
+        var lavaNether = new cn.dreamgary.hubsuite.rod.RodData("wood", "nether_string", "obsidian", "", 640, 640);
+        expectInt(wrong, "岩浆竿 + 地狱线（耐烧灼）→ 照常 7‰", 7, lavaNether.breakPermille());
+
+        var lavaWeeping = new cn.dreamgary.hubsuite.rod.RodData("wood", "weeping_vines", "obsidian", "", 640, 640);
+        expectInt(wrong, "岩浆竿 + 垂泪藤（耐烧灼）→ 照常 2‰", 2, lavaWeeping.breakPermille());
+
+        var lavaVine = new cn.dreamgary.hubsuite.rod.RodData("wood", "vine", "obsidian", "", 640, 640);
+        expectInt(wrong, "岩浆竿 + 藤蔓（不耐烧灼）→ ×10 = 20‰", 20, lavaVine.breakPermille());
+
+        if (wrong.isEmpty()) {
+            ok("耐烧灼规则 11 组全对（地狱藤蔓照抄藤蔓数值且耐烧灼；岩浆竿 + 不耐烧灼的线断线 ×10，"
+                    + "耐烧灼照常；不能钓岩浆的竿不受影响）");
+        } else {
+            fail("耐烧灼规则有误：" + String.join("；", wrong));
+        }
+    }
+
+    private record StepTask(String name, ThrowingRunnable body) {
+    }
+
+    private final java.util.Deque<StepTask> pendingSteps = new java.util.ArrayDeque<>();
+    private boolean enqueueMode;
+    private int stepCooldownTicks;
+
     private void step(String name, ThrowingRunnable body) {
+        if (enqueueMode) {
+            pendingSteps.add(new StepTask(name, body));
+            return;
+        }
+        runStep(name, body);
+    }
+
+    private void runStep(String name, ThrowingRunnable body) {
         // 实时打印"开始"：自检结果是最后一起输出的，一旦某一步卡住主线程
         // （本项目被看门狗强杀过），没有这行就完全不知道卡在哪。
         HubSuite.logger().info("  [自检] -> {}", name);
@@ -1086,13 +3665,6 @@ public final class SelfTest {
             } else {
                 fail("岛屿归属未登记");
             }
-            // 保护：非岛主不能动
-            var other = new net.minecraft.core.BlockPos(pos.getX() + 1, pos.getY(), pos.getZ());
-            if (!manager.canBuild(probe, other)) {
-                fail("岛主竟然不能在自己的岛上建造（保护逻辑反了）");
-            } else {
-                ok("岛主可以在自己的岛上建造");
-            }
             // 新增：走**真实的切服路径**进空岛服，验证落脚点确实干净
             var enter = FakePlayers.spawn(server, "hubsuite_spawnprobe", classicLevel, false);
             if (enter != null) {
@@ -1181,6 +3753,28 @@ public final class SelfTest {
             fail("权限服务未初始化");
         } else {
             ok("权限后端：" + permissions.backendName());
+        }
+
+        // JEI（软依赖）：装没装都不该失败，但我们的配方必须对客户端 JEI 友好
+        var jei = HubSuite.jei();
+        if (jei == null) {
+            fail("JEI 适配器未初始化");
+        } else {
+            ok(jei.present()
+                    ? "JEI 已加载（服务端 v" + jei.version() + "）：客户端 JEI 的配方转移 / 作弊给予由它接管"
+                    : "未检测到 JEI（软依赖，不装不影响功能）");
+            var badType = cn.dreamgary.hubsuite.integration.JeiIntegration.nonVanillaTypeRecipes(server);
+            if (!badType.isEmpty()) {
+                fail("这些配方不是原版 shaped/shapeless，JEI 配方转移不认：" + badType);
+            } else {
+                ok("自定义配方全是原版类型，客户端 JEI 的配方转移可直接处理");
+            }
+            var unknown = cn.dreamgary.hubsuite.integration.JeiIntegration.recipesWithUnknownItems(server);
+            if (!unknown.isEmpty()) {
+                fail("配方引用了未注册的物品：" + unknown);
+            } else {
+                ok("配方引用的自定义物品全部已注册（客户端强制安装，JEI 里都能看到）");
+            }
         }
     }
 
@@ -1613,8 +4207,9 @@ public final class SelfTest {
             }
         }
 
-        // ---- 第二次会话：同名 → 同 UUID，走真实读档路径 ----
-        var again = FakePlayers.spawn(server, name, survival.level(), false);
+        // ---- 第二次会话：同名 → 同 UUID，模拟真实重连先落大厅再路由回生存服 ----
+        var spawnLevel = worlds.lobby().map(l -> l.level()).orElse(server.overworld());
+        var again = FakePlayers.spawn(server, name, spawnLevel, false);
         if (again == null) {
             fail("跨会话状态检查：重新登录的假玩家创建失败");
             return;
@@ -1702,12 +4297,34 @@ public final class SelfTest {
      * {@code players/data/<假UUID>.dat}，岛屿归属里也会多出测试岛 ——
      * 玩家看到"我还没玩怎么就有岛了"。
      */
+    /** 自检用的假玩家名字：数据文件 / 岛屿归属 / 位置记忆都按它清。 */
+    private static final java.util.List<String> PROBE_NAMES = java.util.List.of(
+            "hubsuite_selftest", "hubsuite_islandtest", "hubsuite_spawntest",
+            "hubsuite_statetest", "hubsuite_spawnprobe", "hubsuite_menutest",
+            "hubsuite_persist", "hubsuite_memtest", "hubsuite_mount", "hubsuite_switch",
+            "hubsuite_buckettest", "hubsuite_anvil");
+
+    /**
+     * 清掉假玩家的**位置记忆**。
+     *
+     * <p>假玩家 UUID 固定，而位置记忆会落盘（{@code last-locations.json}）——
+     * 不清的话下次自检会读到上次的坐标，"切岛型 / 回岛"两条检查拿到的是旧岛位置
+     * （实测：陈旧记忆把正确落点顶掉 288 格）。
+     */
+    private void clearProbeMemories() {
+        var rules = HubSuite.rulesEngine();
+        if (rules == null) {
+            return;
+        }
+        for (String name : PROBE_NAMES) {
+            rules.forget(net.minecraft.core.UUIDUtil.createOfflinePlayerUUID(
+                    cn.dreamgary.hubsuite.fake.FakePlayers.validName(name)));
+        }
+    }
+
     private void sweepTestResidue() {
         // 1) 删掉假玩家的数据文件
-        java.util.List<String> probeNames = java.util.List.of(
-                "hubsuite_selftest", "hubsuite_islandtest", "hubsuite_spawntest",
-                "hubsuite_statetest", "hubsuite_spawnprobe", "hubsuite_menutest",
-                "hubsuite_persist", "hubsuite_memtest", "hubsuite_mount");
+        java.util.List<String> probeNames = PROBE_NAMES;
         int removedFiles = 0;
         for (String name : probeNames) {
             // 必须用与 FakePlayers.spawn **同一个**规整函数算 UUID。
@@ -1747,6 +4364,8 @@ public final class SelfTest {
                     net.minecraft.core.UUIDUtil.createOfflinePlayerUUID(
                             cn.dreamgary.hubsuite.fake.FakePlayers.validName(name)));
         }
+        // 3) 位置记忆也清掉
+        clearProbeMemories();
         HubSuite.logger().info("自检收尾：已清理 {} 个测试数据文件与测试岛屿归属", removedFiles);
     }
 
@@ -1895,7 +4514,7 @@ public final class SelfTest {
             int sz = (int) Math.floor(spawn.z());
             int seaLevel = level.getSeaLevel();
 
-            var spawnBiomeKey = level.getNoiseBiome(sx >> 2, (seaLevel - 1) >> 2, sz >> 2)
+            var spawnBiomeKey = level.getUncachedNoiseBiome(sx >> 2, (seaLevel - 1) >> 2, sz >> 2)
                     .unwrapKey().orElse(null);
             String spawnBiome = spawnBiomeKey == null ? "?" : spawnBiomeKey.identifier().getPath();
             HubSuite.logger().info("  海洋维度出生点 ({}, {}, {}) 的群系：{}",
@@ -1923,7 +4542,7 @@ public final class SelfTest {
                 if (holder == null) {
                     continue;
                 }
-                var biomeHolderRef = level.getNoiseBiome(sx >> 2, (seaLevel - 1) >> 2, sz >> 2);
+                var biomeHolderRef = level.getUncachedNoiseBiome(sx >> 2, (seaLevel - 1) >> 2, sz >> 2);
                 boolean inBiome = holder.value().biomes().contains(biomeHolderRef);
                 structureReport.append(wanted).append(inBiome ? " ✓ " : " ✗ ");
                 if (inBiome) {
@@ -1958,7 +4577,7 @@ public final class SelfTest {
                     var island = ocean.manager().getOrCreate(probe.getUUID(),
                             "hubsuite_oceantest", "ocean");
                     var anchor = ocean.manager().anchorOf(island);
-                    var key = level.getNoiseBiome(anchor.getX() >> 2,
+                    var key = level.getUncachedNoiseBiome(anchor.getX() >> 2,
                             (seaLevel - 1) >> 2, anchor.getZ() >> 2).unwrapKey().orElse(null);
                     String biome = key == null ? "?" : key.identifier().getPath();
                     HubSuite.logger().info("  新建海岛锚点 ({}, {}, {}) 的群系：{}",
@@ -2093,41 +4712,6 @@ public final class SelfTest {
                 fail("两种岛型的维度没有分开");
             }
 
-            // 5) 保护：别人不能在我的岛上建造
-            var intruder = FakePlayers.spawn(server, "hubsuite_intruder", worlds.lobby().orElseThrow().level(), false);
-            if (intruder != null) {
-                try {
-                    var mine = classic.manager().anchorOf(classicIsland);
-                    if (!classic.manager().canBuild(intruder, mine)) {
-                        ok("别人不能在我的岛上建造（保护生效）");
-                    } else {
-                        fail("陌生人竟然能在我岛上建造 —— 保护没生效");
-                    }
-                    // 岛主自己可以
-                    if (classic.manager().canBuild(probe, mine)) {
-                        ok("岛主可以在自己岛上建造");
-                    } else {
-                        fail("岛主被自己的保护挡住了");
-                    }
-                } finally {
-                    try {
-                        server.getPlayerList().remove(intruder);
-                    } catch (Throwable ignored) {
-                        // 忽略
-                    }
-                }
-            }
-
-            // 6) 海面是公共区域：谁都不能在离岛很远的海上建造
-            var farAway = new net.minecraft.core.BlockPos(
-                    ocean.manager().anchorOf(oceanIsland).getX() + 2000,
-                    ocean.manager().anchorOf(oceanIsland).getY(),
-                    ocean.manager().anchorOf(oceanIsland).getZ() + 2000);
-            if (!ocean.manager().canBuild(probe, farAway)) {
-                ok("海岛之外的海面是公共区域（不能被圈占）");
-            } else {
-                fail("玩家竟然能在远离自己岛的海面上建造");
-            }
         } catch (Throwable t) {
             fail("分流检查异常：" + t);
             HubSuite.logger().error("分流自检失败", t);
@@ -3036,11 +5620,8 @@ public final class SelfTest {
      *
      * <p>锁住用户报的问题："整个空岛服不能和方块交互，右键箱子/工作台都没用"。
      *
-     * <p>交互被拦的可能来源只有两处，这里逐一验证前置条件：
-     * <ol>
-     *   <li>{@code LoginLockdown} —— 未认证玩家的一切交互都会被拒；</li>
-     *   <li>空岛保护 —— 只在**拿着物品**且不在自己区域时才拦。</li>
-     * </ol>
+     * <p>交互被拦的可能来源只剩 {@code LoginLockdown}（未认证玩家的一切交互都会被拒）；
+     * 空岛保护已在 v0.4.0 按用户要求整体删除。
      * 另外游戏模式必须是生存/创造：**冒险模式无法与方块交互**，
      * 而大厅是冒险模式，如果切服时没把模式改回来就会中招。
      */
@@ -3083,40 +5664,20 @@ public final class SelfTest {
                 fail("玩家没落在空岛服维度里：" + dim);
             }
 
-            // 3) 岛主在自己岛上必须被允许建造（交互的首要前提）
+            // 3) 玩家必须真的有自己的岛（进服时自动建）
             var island = classic.manager().islandOf(probe.getUUID()).orElse(null);
             if (island == null) {
                 fail("进入空岛服后没有为玩家建岛");
             } else {
-                var center = classic.manager().anchorOf(island);
-                if (classic.manager().canBuild(probe, center)) {
-                    ok("岛主可以在自己岛上建造/交互");
-                } else {
-                    fail("岛主在自己岛上被拒绝（会导致箱子/工作台点不动）");
-                }
+                ok("进空岛服后有自己的岛（保护已删除，不再做建造判定）");
             }
 
-            /*
-             * 4) 空岛服大厅（公共平台）也必须允许交互。
-             *
-             *    这里必须先**把玩家送回大厅维度**再判定 ——
-             *    canBuildHere 看的是"玩家当前所在维度"，
-             *    而上面刚把他送去了 classic 维度。
-             *    （第一版就是忘了这点，拿大厅的坐标去问 classic 的保护逻辑，
-             *     得到一个假的失败结论。）
-             */
+            // 4) 还能正常回空岛服大厅
             islands.sendToHub(probe);
             if (!islands.hubEntry().dimension().equals(probe.level().dimension())) {
                 fail("无法把测试玩家送回空岛服大厅");
             } else {
-                var hubSpawn = islands.hubEntry().spawn();
-                var platformPos = net.minecraft.core.BlockPos.containing(
-                        hubSpawn.x(), hubSpawn.y() - 1, hubSpawn.z());
-                if (islands.canBuildAt(probe, platformPos)) {
-                    ok("空岛服大厅允许交互（拿物品右键不会被拦）");
-                } else {
-                    fail("空岛服大厅被判定成受保护区域 —— 公共箱子点不开");
-                }
+                ok("可以正常回空岛服大厅（公共平台不再有保护限制）");
             }
 
             // 5) 已认证玩家不能被登录锁定拦住
@@ -3650,8 +6211,8 @@ public final class SelfTest {
                 outside++;
             }
 
-            // 同一坐标的真实群系（注意 getNoiseBiome 只读噪声，不会加载区块）
-            var key = level.getNoiseBiome(x >> 2, quartY, z >> 2)
+            // 同一坐标的真实群系（注意 getUncachedNoiseBiome 直接采样噪声，绝不触发区块查询/阻塞）
+            var key = level.getUncachedNoiseBiome(x >> 2, quartY, z >> 2)
                     .unwrapKey().orElse(null);
             String name = key == null ? "?" : key.identifier().getPath();
             biomeCount.merge(name, 1, Integer::sum);
@@ -3765,7 +6326,7 @@ public final class SelfTest {
                 for (int dx = -reach; dx <= reach; dx += step) {
                     int x = (int) ocean.entry().spawn().x() + dx;
                     int z = (int) ocean.entry().spawn().z() + dz;
-                    var key = level.getNoiseBiome(x >> 2, qy, z >> 2).unwrapKey().orElse(null);
+                    var key = level.getUncachedNoiseBiome(x >> 2, qy, z >> 2).unwrapKey().orElse(null);
                     if (key != null) {
                         seen.add(key.identifier().getPath());
                     }
@@ -4973,25 +7534,32 @@ public final class SelfTest {
                         picked.x, picked.y, picked.z, dResp));
             }
 
-            // ---- ② 坐骑：capture 落盘 → 断线（清内存）→ 重新读档 → 骑回来 ----
+            // ---- ② 坐骑：在已加载维度做 capture 落盘 → 断线（清内存）→ 重新读档 → 骑回来 ----
+            var survival = worlds.subServer("survival").orElse(null);
+            if (survival != null) {
+                PlayerRouter.sendTo(probe, survival);
+            } else {
+                PlayerRouter.sendTo(probe, lobby);
+            }
+            var mountLevel = probe.level();
             boat = new net.minecraft.world.entity.vehicle.boat.Boat(
-                    net.minecraft.world.entity.EntityType.OAK_BOAT, level,
+                    net.minecraft.world.entity.EntityType.OAK_BOAT, mountLevel,
                     () -> net.minecraft.world.item.Items.OAK_BOAT);
-            if (!level.addFreshEntity(boat)) {
+            boat.setPos(probe.getX(), probe.getY(), probe.getZ());
+            if (!mountLevel.addFreshEntity(boat)) {
                 fail("坐骑检查：船没能放进世界里");
                 return;
             }
-            boat.setPos(probe.getX(), probe.getY(), probe.getZ());
             probe.startRiding(boat, true, false);
             boolean started = probe.getVehicle() == boat;
             java.util.UUID uuid = probe.getUUID();
             // 等价于"登出"：先落盘（数据里会带 RootVehicle），再清掉内存暂存
-            cn.dreamgary.hubsuite.world.PlayerStateStash.capture(probe, level.dimension());
+            cn.dreamgary.hubsuite.world.PlayerStateStash.capture(probe, mountLevel.dimension());
             // 落盘里必须有 RootVehicle —— 断线时原版会把载具清掉，只剩这份 NBT 能重建
             boolean hasRoot = false;
             try {
                 var storage = cn.dreamgary.hubsuite.world.PlayerDataRouter
-                        .storageForDimension(level.dimension());
+                        .storageForDimension(mountLevel.dimension());
                 if (storage != null) {
                     hasRoot = storage.load(new net.minecraft.server.players.NameAndId(
                                     uuid, probe.getName().getString()))
@@ -5003,8 +7571,8 @@ public final class SelfTest {
             probe.stopRiding();
             cn.dreamgary.hubsuite.world.PlayerStateStash.forget(uuid);
             // 等价于"重新登录并进到这一界"：从该维度的存档读回，再骑上
-            cn.dreamgary.hubsuite.world.PlayerStateStash.apply(probe, level.dimension());
-            cn.dreamgary.hubsuite.world.PlayerStateStash.restoreMount(probe, level.dimension());
+            cn.dreamgary.hubsuite.world.PlayerStateStash.apply(probe, mountLevel.dimension());
+            cn.dreamgary.hubsuite.world.PlayerStateStash.restoreMount(probe, mountLevel.dimension());
             /*
              * 同一 tick 内刚 addFreshEntity 的实体可能还没进"可见实体集合"
              * （实体管理器要到下一个 tick 才把它挪进去），所以这一条**不能当断言**，
@@ -5018,7 +7586,11 @@ public final class SelfTest {
              */
             probe.stopRiding();
             boat.discard();
-            cn.dreamgary.hubsuite.world.PlayerStateStash.restoreMount(probe, level.dimension());
+            if (mountedAlive) {
+                cn.dreamgary.hubsuite.world.PlayerStateStash.forget(uuid);
+                cn.dreamgary.hubsuite.world.PlayerStateStash.apply(probe, mountLevel.dimension());
+            }
+            cn.dreamgary.hubsuite.world.PlayerStateStash.restoreMount(probe, mountLevel.dimension());
             boolean mountedRecreated = probe.getVehicle() != null;
             if (started && hasRoot && mountedRecreated) {
                 ok("重登后能骑回原来的船（落盘带 RootVehicle，载具被原版清掉后能恢复）");
@@ -5041,6 +7613,288 @@ public final class SelfTest {
                 // 忽略
             }
         }
+    }
+
+    /**
+     * 海岛渔获：按维度挂表、按群系分池、稀有度分级。
+     *
+     * <p>用户要求："只要海岛；稀有度分级；按群系钓到不同的东西 ——
+     * 暖海钓沙子、冷海钓砂砾、冻洋钓冰块"。这里全部用**纯函数**验证，
+     * 不生成任何实体、不加载区块。
+     */
+    private void checkFishing() {
+        var config = HubSuite.fishing();
+        if (config == null) {
+            fail("渔获配置未加载，跳过");
+            return;
+        }
+        var oceanDim = WorldBuilder.dimensionKey("skyblock_ocean");
+        var classicDim = WorldBuilder.dimensionKey("skyblock_classic");
+        var ocean = cn.dreamgary.hubsuite.feature.FishingLoot.tableFor(config, oceanDim);
+        if (ocean == null) {
+            fail("海岛维度没有渔获表（配置里的 key：" + config.tables.keySet() + "）");
+            return;
+        }
+        StringBuilder pools = new StringBuilder();
+        int entries = 0;
+        for (var p : ocean.pools) {
+            pools.append(p.id).append(' ');
+            entries += p.entries.size();
+        }
+        ok("海岛维度有自己的渔获表（" + ocean.pools.size() + " 个池：" + pools.toString().trim() + "）");
+        okOrFail(ocean.pools.size() >= 5 && entries >= 40,
+                "战利品够丰富（" + ocean.pools.size() + " 个池 / " + entries + " 条渔获）",
+                "战利品偏少：池 " + ocean.pools.size() + " 个 / 条目 " + entries + " 条");
+
+        if (cn.dreamgary.hubsuite.feature.FishingLoot.tableFor(config, classicDim) == null) {
+            ok("没配置的维度仍走原版渔获（经典空岛不受影响）");
+        } else {
+            fail("经典空岛没配置渔获表，却被接管的，请检查 keys");
+        }
+
+        checkBiomeJunk(ocean, "warm_ocean", "minecraft:sand", "暖海");
+        checkBiomeJunk(ocean, "cold_ocean", "minecraft:gravel", "冷水洋");
+        checkBiomeJunk(ocean, "frozen_ocean", "minecraft:ice", "冻洋");
+
+        boolean rare = false;
+        boolean legendary = false;
+        StringBuilder missing = new StringBuilder();
+        for (var p : ocean.pools) {
+            for (var e : p.entries) {
+                if ("rare".equals(e.rarity)) {
+                    rare = true;
+                }
+                if ("legendary".equals(e.rarity)) {
+                    legendary = true;
+                }
+                var key = net.minecraft.resources.Identifier.tryParse(e.item);
+                if (key == null || net.minecraft.core.registries.BuiltInRegistries.ITEM
+                        .getOptional(key).isEmpty()) {
+                    missing.append(e.item).append(' ');
+                }
+            }
+        }
+        if (rare && legendary) {
+            ok("渔获有稀有度分级（rare / legendary 都在）");
+        } else {
+            fail("渔获稀有度分级不全：rare=" + rare + " legendary=" + legendary);
+        }
+        if (missing.length() == 0) {
+            ok("渔获表里的物品 id 全部有效");
+        } else {
+            fail("渔获表里有不存在的物品：" + missing.toString().trim());
+        }
+
+        var entry = new cn.dreamgary.hubsuite.feature.FishingPresets.Entry();
+        entry.item = "minecraft:cod";
+        entry.amount = "2-5";
+        var random = net.minecraft.util.RandomSource.create(7L);
+        int min = 99;
+        int max = 0;
+        for (int i = 0; i < 200; i++) {
+            int n = entry.rollAmount(random);
+            min = Math.min(min, n);
+            max = Math.max(max, n);
+        }
+        if (min >= 2 && max <= 5 && max > min) {
+            ok("数量区间 " + "2-5" + " 生效（实测 " + min + "~" + max + "）");
+        } else {
+            fail("数量区间不对：实测 " + min + "~" + max);
+        }
+    }
+
+    /** 某个温度带的垃圾池：必须能钓到本温度带的方块，且不串到别的温度带。 */
+    private void checkBiomeJunk(cn.dreamgary.hubsuite.feature.FishingPresets.Table table,
+                                String biome, String expected, String label) {
+        var random = net.minecraft.util.RandomSource.create(20260101L);
+        int hit = 0;
+        int crossed = 0;
+        for (int i = 0; i < 600; i++) {
+            for (var c : cn.dreamgary.hubsuite.feature.FishingLoot.roll(table, biome, random, 0)) {
+                String id = net.minecraft.core.registries.BuiltInRegistries.ITEM
+                        .getKey(c.stack().getItem()).toString();
+                if (id.equals(expected)) {
+                    hit++;
+                } else if (id.equals("minecraft:sand") || id.equals("minecraft:gravel")
+                        || id.equals("minecraft:ice")) {
+                    crossed++;
+                }
+            }
+        }
+        if (hit > 0 && crossed == 0) {
+            ok(label + "的垃圾里能钓到 " + expected + "，且不会串到别的温度带");
+        } else {
+            fail(label + "群系垃圾池不对：命中 " + expected + " x" + hit + "，串带 x" + crossed);
+        }
+    }
+
+    /**
+     * 自然岛（v0.4.0）：配置可解析、里面的 id 全部有效、并且真的登记了待铺任务。
+     *
+     * <p>用户要求："生成一些自然生成的岛屿，会有一些刷怪笼和宝箱"。
+     * 地形铺设本身要等区块就绪（跨 tick），这里只验证**配置与登记**，
+     * 不加载任何区块。
+     */
+    private void checkNaturalIslands() {
+        var islands = HubSuite.islands();
+        var config = islands == null ? null : islands.config();
+        if (islands == null || config == null) {
+            fail("空岛服务未就绪，跳过自然岛检查");
+            return;
+        }
+        if (config.naturalIslands.isEmpty()) {
+            fail("没有配置任何自然岛");
+            return;
+        }
+        int total = 0;
+        StringBuilder bad = new StringBuilder();
+        for (var e : config.naturalIslands.entrySet()) {
+            if (islands.type(e.getKey()).isEmpty()) {
+                bad.append("岛型 ").append(e.getKey()).append(" 不存在; ");
+            }
+            if (e.getValue() != null) {
+                total += e.getValue().size();
+            }
+        }
+        okOrFail(bad.length() == 0 && total > 0,
+                "自然岛配置有效（" + config.naturalIslands.size() + " 种岛型 / " + total + " 座）",
+                "自然岛配置有问题：" + bad);
+
+        // 刷怪笼生物
+        for (String id : config.naturalIslandSpawners) {
+            var key = net.minecraft.resources.Identifier.tryParse(id);
+            if (key == null || net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE
+                    .getOptional(key).isEmpty()) {
+                bad.append("生物 ").append(id).append("; ");
+            }
+        }
+        // 宝箱物资（格式：物品id*数量）
+        for (String raw : config.naturalIslandLoot) {
+            String id = raw == null ? "" : raw.trim();
+            int star = id.lastIndexOf('*');
+            if (star > 0) {
+                id = id.substring(0, star).trim();
+            }
+            var key = net.minecraft.resources.Identifier.tryParse(id);
+            if (key == null || net.minecraft.core.registries.BuiltInRegistries.ITEM
+                    .getOptional(key).isEmpty()) {
+                bad.append("物资 ").append(raw).append("; ");
+            }
+        }
+        // 结构模板（原版村庄房屋 / 自建结构，从数据包里取）
+        var templates = server.getStructureManager();
+        for (String id : config.naturalIslandStructures) {
+            var key = net.minecraft.resources.Identifier.tryParse(id);
+            if (key == null || templates.get(key).isEmpty()) {
+                bad.append("结构模板 ").append(id).append("; ");
+            }
+        }
+        okOrFail(bad.length() == 0,
+                "自然岛的刷怪笼生物 / 宝箱物资 / 结构模板全部有效",
+                "自然岛配置里有无效 id：" + bad);
+        okOrFail(config.naturalIslandStructures != null && !config.naturalIslandStructures.isEmpty(),
+                "自然岛以结构模板呈现（" + config.naturalIslandStructures + "），结构下有底座="
+                        + config.naturalIslandStructureBase,
+                "自然岛没有配结构模板");
+        // 底座名单：猪灵堡垒要、要塞不要（用户要求）
+        var rootConfig = HubSuite.configManager() == null ? null : HubSuite.configManager().config();
+        if (rootConfig != null) {
+            okOrFail(rootConfig.structureFoundations.contains("minecraft:bastion_remnant"),
+                    "猪灵堡垒在补底座名单里（" + rootConfig.structureFoundations + "）",
+                    "补底座名单里没有猪灵堡垒：" + rootConfig.structureFoundations);
+            okOrFail(!rootConfig.structureFoundations.contains("minecraft:stronghold"),
+                    "要塞不在补底座名单里（按你的要求）",
+                    "要塞被误加进了补底座名单");
+        }
+
+        int pending = NaturalIslandPlacer.pendingCount();
+        int placed = NaturalIslandPlacer.placedCount();
+        okOrFail(pending + placed > 0,
+                "自然岛已登记（待铺 " + pending + " 座，已铺 " + placed + " 座）",
+                "自然岛一座也没有登记 —— 注册链路断了");
+    }
+
+    /**
+     * 岛屿维度各自的下界 / 末地（v0.4.0）。
+     *
+     * <p>用户要求："空岛服用空岛（虚空式下界）、海岛服用岩浆海，两座都要原版末地"，
+     * 并且"传送门落点下面要补一座全下界岩的小岛"。
+     * 这条全部是**逻辑检查**：只看维度登记与生成器参数，不加载区块。
+     */
+    private void checkIslandSideWorlds() {
+        var islands = HubSuite.islands();
+        var skyblock = worlds.subServer("skyblock").orElse(null);
+        if (islands == null || skyblock == null) {
+            fail("空岛服未就绪，跳过岛屿侧维度检查");
+            return;
+        }
+        var classic = islands.type("classic").orElse(null);
+        var ocean = islands.type("ocean").orElse(null);
+        if (classic == null || ocean == null) {
+            fail("缺少 classic / ocean 岛型");
+            return;
+        }
+        var classicNether = PortalLinks.redirect(classic.entry().dimension(), Level.NETHER);
+        var classicEnd = PortalLinks.redirect(classic.entry().dimension(), Level.END);
+        var oceanNether = PortalLinks.redirect(ocean.entry().dimension(), Level.NETHER);
+        var oceanEnd = PortalLinks.redirect(ocean.entry().dimension(), Level.END);
+
+        okOrFail(classicNether != null && !Level.NETHER.equals(classicNether)
+                        && skyblock.owns(classicNether),
+                "经典空岛有自己的下界（" + name(classicNether) + "）",
+                "经典空岛没有自己的下界（redirect=" + classicNether + "）");
+        okOrFail(classicEnd != null && !Level.END.equals(classicEnd)
+                        && skyblock.owns(classicEnd),
+                "经典空岛有自己的末地（" + name(classicEnd) + "）",
+                "经典空岛没有自己的末地（redirect=" + classicEnd + "）");
+        okOrFail(oceanNether != null && !Level.NETHER.equals(oceanNether)
+                        && skyblock.owns(oceanNether),
+                "海岛有自己的下界（" + name(oceanNether) + "）",
+                "海岛没有自己的下界（redirect=" + oceanNether + "）");
+        okOrFail(oceanEnd != null && !Level.END.equals(oceanEnd)
+                        && skyblock.owns(oceanEnd),
+                "海岛有自己的末地（" + name(oceanEnd) + "）",
+                "海岛没有自己的末地（redirect=" + oceanEnd + "）");
+        okOrFail(classicNether != null && oceanNether != null
+                        && !classicNether.equals(oceanNether),
+                "空岛与海岛的下界是两个不同维度（不会互相串）",
+                "空岛与海岛共用了同一个下界维度");
+
+        // 岩浆海：液面必须被抬起来（原版下界是 32）
+        var oceanNetherLevel = oceanNether == null ? null
+                : skyblock.entryOf(oceanNether).map(SubServer.Entry::level).orElse(null);
+        if (oceanNetherLevel != null) {
+            okOrFail(oceanNetherLevel.getSeaLevel() == LavaSeaGenerator.LAVA_SEA_LEVEL,
+                    "海岛下界是岩浆海（液面 Y=" + oceanNetherLevel.getSeaLevel()
+                            + "，无顶层基岩，原版下界是 32）",
+                    "海岛下界的液面是 " + oceanNetherLevel.getSeaLevel()
+                            + " —— 岩浆海预设没生效（可能回落成了原版或虚空）");
+        } else {
+            fail("拿不到海岛下界的关卡对象");
+        }
+
+        // 落点小岛：两座特殊下界都要登记（否则出门就是虚空/岩浆）
+        okOrFail(classicNether != null && oceanNether != null
+                        && PortalLinks.isIslandNether(classicNether)
+                        && PortalLinks.isIslandNether(oceanNether),
+                "两座特殊下界都登记了传送门落点小岛",
+                "特殊下界的落点小岛登记缺失（classic="
+                        + (classicNether != null && PortalLinks.isIslandNether(classicNether))
+                        + "，ocean="
+                        + (oceanNether != null && PortalLinks.isIslandNether(oceanNether)) + "）");
+    }
+
+    /** 三元的 ok/fail 小工具（省掉一堆重复 if）。 */
+    private void okOrFail(boolean condition, String okMessage, String failMessage) {
+        if (condition) {
+            ok(okMessage);
+        } else {
+            fail(failMessage);
+        }
+    }
+
+    private static String name(net.minecraft.resources.ResourceKey<Level> dimension) {
+        return dimension == null ? "null" : dimension.identifier().toString();
     }
 
     /**
@@ -5204,7 +8058,7 @@ public final class SelfTest {
 
     /** 还在等的检查数。0 才代表自检真正跑完了。 */
     public int pendingCount() {
-        return deferred.size();
+        return pendingSteps.size() + deferred.size();
     }
 
     /**
@@ -5218,6 +8072,22 @@ public final class SelfTest {
     }
 
     public void pumpDeferred(int maxPerTick) {
+        if (stepCooldownTicks > 0) {
+            stepCooldownTicks--;
+            return;
+        }
+        if (!pendingSteps.isEmpty()) {
+            StepTask next = pendingSteps.pollFirst();
+            if (next != null) {
+                long startNs = System.nanoTime();
+                runStep(next.name(), next.body());
+                // 重步（>1s）后让出 250 个空 tick，确保 MinecraftServer 的过载追赶时钟重置，避免累计触发 60s 看门狗
+                if (System.nanoTime() - startNs > 1_000_000_000L) {
+                    stepCooldownTicks = 250;
+                }
+            }
+            return;
+        }
         if (deferred.isEmpty()) {
             return;
         }

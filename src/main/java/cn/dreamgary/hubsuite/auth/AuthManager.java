@@ -98,9 +98,9 @@ public final class AuthManager {
         // 未登录禁止受伤（含掉虚空、窒息等）
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(this::allowDamage);
         // 未登录玩家死亡时直接满血复位（避免出现"死在虚空里"的怪状态）
-        ServerPlayerEvents.AFTER_RESPAWN.register((player, level, alive) -> {
-            if (!isAuthenticated(player)) {
-                player.setHealth(player.getMaxHealth());
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            if (!isAuthenticated(newPlayer)) {
+                newPlayer.setHealth(newPlayer.getMaxHealth());
             }
         });
 
@@ -144,31 +144,38 @@ public final class AuthManager {
         long now = System.currentTimeMillis();
         String username = player.getName().getString();
 
-        boolean session = service.sessionValid(uuid, ip, now);
-        AuthState state = new AuthState(uuid, username, ip, session,
+        // 先登记未认证状态锁定玩家，再去后台线程查 SQLite 会话，避免主线程被 dbLock 阻塞
+        AuthState state = new AuthState(uuid, username, ip, false,
                 now + config.loginTimeoutSeconds * 1000L);
         states.put(uuid, state);
 
-        long tSession = System.currentTimeMillis();
-        if (session) {
-            HubSuite.logger().info("玩家 {} 使用有效会话直接进入（会话判定 {} ms）。",
-                    username, tSession - t0);
-            authenticated(player);
-            HubSuite.logger().info("玩家 {} 进入流程完成，共 {} ms。",
-                    username, System.currentTimeMillis() - t0);
-            return;
-        }
+        service.sessionValidAsync(uuid, ip, now, session -> {
+            if (player.hasDisconnected()) {
+                return;
+            }
+            long tSession = System.currentTimeMillis();
+            if (session) {
+                HubSuite.logger().info("玩家 {} 使用有效会话直接进入（会话判定 {} ms）。",
+                        username, tSession - t0);
+                authenticated(player);
+                HubSuite.logger().info("玩家 {} 进入流程完成，共 {} ms。",
+                        username, System.currentTimeMillis() - t0);
+                return;
+            }
 
-        // 未认证：送到大厅等待区并弹窗
-        freezeInLobby(player);
-        long tLobby = System.currentTimeMillis();
-        AuthGui.openFor(player, service, this);
-        HubSuite.logger().info("玩家 {} 到达大厅耗时 {} ms（会话判定 {} ms），已请求弹出表单。",
-                username, tLobby - t0, tSession - t0);
+            // 未认证：送到大厅等待区并弹窗
+            freezeInLobby(player);
+            long tLobby = System.currentTimeMillis();
+            AuthGui.openFor(player, service, this);
+            HubSuite.logger().info("玩家 {} 到达大厅耗时 {} ms（会话判定 {} ms），已请求弹出表单。",
+                    username, tLobby - t0, tSession - t0);
+        });
     }
 
     private void onQuit(ServerPlayer player, net.minecraft.server.MinecraftServer server) {
         states.remove(player.getUUID());
+        // 先把饰品栏 ACTIVE 容器采集回 STASH 并落盘，再清理（避免断线/关服丢饰品或刷饰品）
+        cn.dreamgary.hubsuite.trinket.TrinketStorage.captureAndForget(player, server);
         // 玩家在某个子服的当前状态会随玩家数据落盘到那个子服的存档里，
         // 所以内存暂存可以清掉（下次进入会重新建立）。
         cn.dreamgary.hubsuite.world.PlayerStateStash.forget(player.getUUID());
@@ -316,9 +323,11 @@ public final class AuthManager {
     // ------------------------------------------------------------------
 
     public boolean isAuthenticated(ServerPlayer player) {
+        if (!config.enabled || isFake(player)) {
+            return true;
+        }
         AuthState state = states.get(player.getUUID());
-        // 没记录 = 登录系统关闭，视为已认证
-        return state == null || state.authenticated;
+        return state != null && state.authenticated;
     }
 
     public Optional<AuthState> state(ServerPlayer player) {
@@ -334,6 +343,15 @@ public final class AuthManager {
         } else {
             state.authenticated = true;
         }
+
+        /*
+         * 认证成功就把登录/注册对话框关掉。
+         *
+         * 放在这里而不是对话框的回调里：走**命令**（/register、/login）登录时，
+         * 先前由进服流程弹出的那张表单没人关，会一直盖在屏幕上（实测踩到，
+         * 玩家只能自己点“退出”才能看见世界）。这里是所有认证路径的必经之处。
+         */
+        cn.dreamgary.hubsuite.ui.DialogKit.close(player);
 
         var lobby = worlds.lobby().orElse(null);
         if (lobby != null) {

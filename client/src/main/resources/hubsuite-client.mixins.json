@@ -1,0 +1,16 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "cn.dreamgary.hubsuite.client.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"MenuScreensMixin",
+		"ClientFishingHookMixin",
+		"ClientEntityLavaHurtMixin",
+		"InventoryScreenMixin",
+		"CreativeModeTabsAccessor"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

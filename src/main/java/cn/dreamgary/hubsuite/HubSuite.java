@@ -15,8 +15,9 @@ import org.slf4j.LoggerFactory;
 /**
  * HubSuite 主入口。
  *
- * <p>本项目是<strong>纯服务端</strong>模组：所有功能都跑在 dedicated server 上，
- * 客户端使用原版即可进服（不安装也能玩）。
+ * <p>本项目的主体是<strong>纯服务端</strong>模组：所有玩法都跑在 dedicated server 上。
+ * 但自定义物品用的是<strong>真实物品 id</strong>（Polymer 已下线），玩家客户端必须安装配套的
+ * {@code hubsuite-client} 模组，否则注册表同步对不上、进不了服。
  *
  * <p>子系统一览（按开发阶段逐步接入）：
  * <ul>
@@ -54,9 +55,14 @@ public final class HubSuite implements ModInitializer {
     private cn.dreamgary.hubsuite.feature.CommandGuard commandGuard;
     private cn.dreamgary.hubsuite.island.IslandService islands;
     private cn.dreamgary.hubsuite.integration.UpdateChecker updateChecker;
+    private cn.dreamgary.hubsuite.integration.JeiIntegration jei;
+    /** 客户端模组校验（0.5.0 起）。 */
+    private cn.dreamgary.hubsuite.net.ClientCompat clientCompat;
 
     @Override
     public void onInitialize() {
+        // 自定义物品必须先注册（0.6 收尾起 Polymer 已下线，不再需要资源包托管）
+        cn.dreamgary.hubsuite.feature.item.HubSuiteItems.register();
         instance = this;
         LOGGER.info("{} 正在初始化……", MOD_NAME);
         logEnvironment();
@@ -66,6 +72,9 @@ public final class HubSuite implements ModInitializer {
 
         worldsManager = new WorldsManager(configManager);
         worldsManager.register();
+
+        // 悬空结构的底座（猪灵堡垒等；名单在 config.json 的 structureFoundations）
+        cn.dreamgary.hubsuite.world.StructureFoundations.register();
 
         authService = new AuthService(
                 configManager.configDir(),
@@ -100,6 +109,19 @@ public final class HubSuite implements ModInitializer {
                         ? rulesEngine.memorySpawn(player, sub, level.dimension())
                         : null);
 
+        // 旧物品换算（0.5 的熔岩钓竿 → 0.6 的「原版钓竿 + 黑曜石钩」）
+        cn.dreamgary.hubsuite.feature.LegacyItemMigration.register();
+
+        // 装配台（0.5.0 先做菜单与界面，0.6 方块化）
+        cn.dreamgary.hubsuite.rod.AssemblyTable.register();
+
+        // 空岛「虚月律」魔法系统（方块 / 载体 / 法器 / 虚空侵蚀）
+        cn.dreamgary.hubsuite.magic.MagicRegistry.register(configManager.configDir());
+        cn.dreamgary.hubsuite.ocean.OceanRegistry.register(configManager.configDir());
+
+        // 创造模式标签页：物品不归入任何标签页，创造模式物品栏与 JEI 里都会找不到
+        cn.dreamgary.hubsuite.item.HubSuiteCreativeTabs.register();
+
         // 未登录锁定 + 命令闸门 + 权限
         permissions = new cn.dreamgary.hubsuite.feature.PermissionService();
         lockdown = new cn.dreamgary.hubsuite.feature.LoginLockdown(worldsManager, authManager);
@@ -107,10 +129,20 @@ public final class HubSuite implements ModInitializer {
         commandGuard = new cn.dreamgary.hubsuite.feature.CommandGuard(worldsManager, lockdown, permissions);
         cn.dreamgary.hubsuite.feature.CommandGuardHolder.set(commandGuard);
 
+        // 客户端模组校验（0.5.0）：握手 + 按能力分叉。开发期默认只提示不拦。
+        clientCompat = new cn.dreamgary.hubsuite.net.ClientCompat(configManager.config().clientCompat);
+        clientCompat.register();
+
         // 集成：HuskHomes 与占位符
         huskHomes = new cn.dreamgary.hubsuite.integration.HuskHomesIntegration(worldsManager);
         huskHomes.registerHomeIsolation();
         placeholders = new cn.dreamgary.hubsuite.integration.PlaceholderService(worldsManager, huskHomes);
+        // JEI（软依赖）：服务端没有可调用的 JEI API，只探测并记录；
+        // 我们的配方是原版类型 + Polymer 显示，客户端 JEI 天然能看能转移。
+        jei = new cn.dreamgary.hubsuite.integration.JeiIntegration();
+        if (jei.present()) {
+            logger().info("检测到 JEI（服务端 v{}）：客户端 JEI 的配方转移 / 作弊给予由它接管", jei.version());
+        }
 
         // 任务系统不依赖世界，初始化阶段就能建好
         try {
@@ -144,6 +176,12 @@ public final class HubSuite implements ModInitializer {
                 islands = new cn.dreamgary.hubsuite.island.IslandService(
                         sub, islandsConfig(), hubEntry, islandEntries);
                 islands.register();
+                /*
+                 * v0.4.0：登记自然岛（带宝箱 + 刷怪笼 + 村庄房屋）。
+                 * 真正的铺设由每 tick 的补铺任务完成 —— 启动时那些区块还没到 FULL。
+                 */
+                cn.dreamgary.hubsuite.world.NaturalIslandPlacer
+                        .registerAll(islands, islandsConfig());
                 // 空岛系统可能注册了新的菜单假人（选岛假人），
                 // 而 NpcManager 的生成时机在本事件之前 —— 这里补一次。
                 if (npcManager != null) {
@@ -207,6 +245,25 @@ public final class HubSuite implements ModInitializer {
         hubCommand.register();
         // 自检里"等世界生成"的项靠每 tick 推进 —— 不能在主线程上等，会卡到看门狗强杀
         HubCommand.registerSelfTestPump();
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK
+                .register(cn.dreamgary.hubsuite.ui.ChestMenuScreen::tick);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            if (questManager != null) {
+                questManager.saveIfDirty();
+            }
+            cn.dreamgary.hubsuite.magic.VoidErosionManager.saveIfDirty();
+            cn.dreamgary.hubsuite.trinket.TrinketStorage.saveAll(server);
+        });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            cn.dreamgary.hubsuite.trinket.TrinketStorage.clear();
+            cn.dreamgary.hubsuite.ocean.OceanEventManager.reset();
+            if (authService != null) {
+                authService.shutdown();
+            }
+            if (npcManager != null) {
+                npcManager.despawnAll();
+            }
+        });
         cn.dreamgary.hubsuite.command.MenuCommand.register();
         new cn.dreamgary.hubsuite.command.AuthCommand(worldsManager, authService, authManager).register();
 
@@ -221,8 +278,8 @@ public final class HubSuite implements ModInitializer {
         LOGGER.info("  Fabric Loader : {}",
                 loader.getModContainer("fabricloader").map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?"));
         LOGGER.info("  运行环境      : {}", loader.getEnvironmentType());
-        LOGGER.info("  软依赖探测    : huskhomes={}, placeholder-api={}, luckperms={}, fabric-permissions-api-v0={}",
-                isLoaded("huskhomes"), isLoaded("placeholder-api"), isLoaded("luckperms"), isLoaded("fabric-permissions-api-v0"));
+        LOGGER.info("  软依赖探测    : huskhomes={}, placeholder-api={}, luckperms={}, fabric-permissions-api-v0={}, jei={}",
+                isLoaded("huskhomes"), isLoaded("placeholder-api"), isLoaded("luckperms"), isLoaded("fabric-permissions-api-v0"), isLoaded("jei"));
     }
 
     private static boolean isLoaded(String modId) {
@@ -242,6 +299,12 @@ public final class HubSuite implements ModInitializer {
     }
 
     /** 任务系统；未初始化时为 null。 */
+    /** 海岛渔获配置（模组还没初始化完时为 null）。 */
+    public static cn.dreamgary.hubsuite.feature.FishingPresets.FishingConfig fishing() {
+        ConfigManager cm = configManager();
+        return cm == null ? null : cm.config().fishing;
+    }
+
     public static cn.dreamgary.hubsuite.quest.QuestManager quests() {
         return questManager;
     }
@@ -266,6 +329,15 @@ public final class HubSuite implements ModInitializer {
 
     public static cn.dreamgary.hubsuite.island.IslandService islands() {
         return instance == null ? null : instance.islands;
+    }
+
+    public static cn.dreamgary.hubsuite.integration.JeiIntegration jei() {
+        return get().jei;
+    }
+
+    /** 客户端模组校验；未初始化时为 null。 */
+    public static cn.dreamgary.hubsuite.net.ClientCompat clients() {
+        return instance == null ? null : instance.clientCompat;
     }
 
     public static cn.dreamgary.hubsuite.integration.HuskHomesIntegration huskHomes() {

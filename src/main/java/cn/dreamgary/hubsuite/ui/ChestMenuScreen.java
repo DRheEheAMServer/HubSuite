@@ -65,7 +65,7 @@ public final class ChestMenuScreen {
         }
     }
 
-    private static final Map<UUID, Open> OPEN = new HashMap<>();
+    private static final Map<UUID, Open> OPEN = new java.util.concurrent.ConcurrentHashMap<>();
 
     private ChestMenuScreen() {
     }
@@ -236,11 +236,13 @@ public final class ChestMenuScreen {
         }
 
         if (slot < 0) {
+            player.containerMenu.sendAllDataToRemote();
             return true;   // 界面外
         }
-        // 边框 / 空格没有条目 → 吞掉，不做任何事
+        // 边框 / 空格 / 仅展示的条目（onClick == null）→ 吞掉并同步，不关界面、不抛 NPE
         Entry entry = open.slotEntries.get(slot);
-        if (entry == null) {
+        if (entry == null || entry.onClick() == null) {
+            player.containerMenu.sendAllDataToRemote();
             return true;
         }
         // 先关界面再执行动作：动作可能会传送玩家/打开新界面
@@ -351,7 +353,7 @@ public final class ChestMenuScreen {
     /** 拖拽/快捷移动等操作也要吞掉，避免物品被搬走。 */
     public static boolean shouldBlockInteraction(ServerPlayer player, int containerId) {
         Open open = OPEN.get(player.getUUID());
-        if (open == null) {
+        if (open == null || open.containerId != containerId) {
             return false;
         }
         return player.containerMenu != null && player.containerMenu.containerId == containerId;

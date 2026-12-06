@@ -170,6 +170,11 @@ public final class AuxDataRouter {
         return SAVE_BY_DIMENSION.get(player.level().dimension());
     }
 
+    /** 按维度取独立存档（没有则返回 null）。 */
+    public static IsolatedSave saveForDimension(ResourceKey<Level> dimension) {
+        return dimension == null ? null : SAVE_BY_DIMENSION.get(dimension);
+    }
+
     /**
      * 玩家**下线/退出**时调用：把成就与统计存盘并从缓存放掉。
      *
@@ -269,6 +274,9 @@ public final class AuxDataRouter {
             }
             // 下一 tick 执行：此时 teleport 已生效，player.level() 是目标维度
             server.execute(() -> {
+                if (player.hasDisconnected()) {
+                    return;
+                }
                 try {
                     ((PlayerListAuxAccess) server.getPlayerList()).hubsuite$rebindAux(player);
                 } catch (Throwable t) {

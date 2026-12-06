@@ -36,6 +36,30 @@ public final class HubSuiteConfig {
     /** 更新检查（启动时查一次，有新版本时提示管理员）。 */
     public UpdateConfig update = new UpdateConfig();
 
+    /** 客户端模组校验（0.5.0 起，见 docs/客户端契约.md 第 3.3 / 5 节）。 */
+    public ClientCompatConfig clientCompat = new ClientCompatConfig();
+
+    /** 海岛渔获（按维度挂表，见 feature/FishingPresets）。 */
+    public cn.dreamgary.hubsuite.feature.FishingPresets.FishingConfig fishing =
+            cn.dreamgary.hubsuite.feature.FishingPresets.defaults();
+
+    /**
+     * 需要"补底座"的结构 id 名单。
+     *
+     * <p>用户要求："村庄和猪灵堡垒需要底部的底座，要塞不需要"。
+     * 默认只有猪灵堡垒（{@code minecraft:bastion_remnant}）——
+     * 因为空岛式下界是虚空，堡垒会悬空；要塞（stronghold）不在名单里。
+     * 结构真的生成出来时由 {@code world/StructureFoundations} 在它下面垫方块。
+     */
+    public List<String> structureFoundations = new ArrayList<>(
+            List.of("minecraft:bastion_remnant"));
+    /** 底座方块 id。 */
+    public String structureFoundationBlock = "minecraft:netherrack";
+    /** 底座往下垫几层（1..16）。 */
+    public int structureFoundationDepth = 4;
+    /** 底座比结构轮廓往外扩几格（0..8）。 */
+    public int structureFoundationMargin = 1;
+
     /**
      * 更新检查配置。
      *
@@ -47,6 +71,58 @@ public final class HubSuiteConfig {
         public boolean check = true;
         /** 是否也检查测试版（预发布）。{@link #check} 为 false 时本项无效。 */
         public boolean checkBeta = false;
+    }
+
+    /**
+     * 客户端模组校验（0.5.0 起，见 docs/客户端契约.md 第 3.3 / 5 节）。
+     *
+     * <p>玩家进服时服务端打招呼（{@code hubsuite:hello}），客户端回自己的
+     * 版本 / 协议号 / 指纹 / 能力清单；没应答（没装客户端模组）、协议对不上、
+     * 或版本低于 {@link #minClientVersion} 时，按 {@link #mode} 处理。
+     *
+     * <p><b>开发期默认 {@code warn}</b>：只提示不拦。等客户端模组真的随版本发出去
+     * （0.5.0-alpha.1）再改成 {@code enforce} —— 在那之前拦人只会把自己拦在门外。
+     */
+    public static final class ClientCompatConfig {
+
+        /** {@code off} = 不校验；{@code warn} = 提示 + 记日志；{@code enforce} = 踢出。 */
+        public String mode = "warn";
+
+        /** 进服要求的最低客户端版本；留空 = 不查版本（只查装没装）。 */
+        public String minClientVersion = "";
+
+        /** 等客户端应答的秒数（1..120）。 */
+        public int timeoutSeconds = 15;
+
+        /** 提示 / 踢出时给出的下载地址。 */
+        public String downloadUrl = "https://github.com/DRheEheAMServer/HubSuite/releases/latest";
+
+        /** 解析 {@link #mode}（认不出来一律按 warn）。 */
+        public cn.dreamgary.hubsuite.net.ClientCompat.Mode modeOf() {
+            if (mode == null) {
+                return cn.dreamgary.hubsuite.net.ClientCompat.Mode.WARN;
+            }
+            return switch (mode.trim().toLowerCase(java.util.Locale.ROOT)) {
+                case "off", "none", "false" -> cn.dreamgary.hubsuite.net.ClientCompat.Mode.OFF;
+                case "enforce", "strict", "true", "on" -> cn.dreamgary.hubsuite.net.ClientCompat.Mode.ENFORCE;
+                default -> cn.dreamgary.hubsuite.net.ClientCompat.Mode.WARN;
+            };
+        }
+
+        public void normalize() {
+            if (timeoutSeconds < 1) {
+                timeoutSeconds = 1;
+            }
+            if (timeoutSeconds > 120) {
+                timeoutSeconds = 120;
+            }
+            if (minClientVersion == null) {
+                minClientVersion = "";
+            }
+            if (downloadUrl == null || downloadUrl.isBlank()) {
+                downloadUrl = "https://github.com/DRheEheAMServer/HubSuite/releases/latest";
+            }
+        }
     }
 
     public static final class LobbyConfig {
@@ -373,6 +449,37 @@ public final class HubSuiteConfig {
         if (update == null) {
             update = new UpdateConfig();
         }
+        if (fishing == null) {
+            fishing = cn.dreamgary.hubsuite.feature.FishingPresets.defaults();
+        }
+        /*
+         * 配置版本迁移（**每次改默认渔获表都要 +1**，否则老配置永远拿不到新表）。
+         *
+         * v2 = 渔获表从 3 池 18 条扩到 5 池 40+ 条；
+         * v3 = 修掉 v2 里一个不存在的物品 id（minecraft:scute）；
+         * v4 = 加岩浆渔获表 + 副手钓饵配置（v0.4.0-alpha.2 的内容，当时没升版本号 ——
+         *      升级上来的配置里没有岩浆表，自检「岩浆渔获表就绪」会红）；
+         * v5 = 钓鱼收窄到海岛服：老配置里空岛服（skyblock_classic*）的渔获表要清掉。
+         *
+         * 迁移就是把 fishing 段整体换成当前默认表 —— alpha 阶段不承诺配置兼容，
+         * 改过 fishing 段的管理员需要重新配（release 说明里写清楚了）。
+         */
+        if (configVersion < 5) {
+            fishing = cn.dreamgary.hubsuite.feature.FishingPresets.defaults();
+            configVersion = 5;
+        }
+        fishing.normalize();
+        if (clientCompat != null) {
+            clientCompat.normalize();
+        }
+        if (structureFoundations == null) {
+            structureFoundations = new ArrayList<>(List.of("minecraft:bastion_remnant"));
+        }
+        if (structureFoundationBlock == null || structureFoundationBlock.isBlank()) {
+            structureFoundationBlock = "minecraft:netherrack";
+        }
+        structureFoundationDepth = Math.max(1, Math.min(16, structureFoundationDepth));
+        structureFoundationMargin = Math.max(0, Math.min(8, structureFoundationMargin));
         if (island == null) {
             island = cn.dreamgary.hubsuite.island.IslandPresets.defaults();
         }

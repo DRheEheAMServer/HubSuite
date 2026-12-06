@@ -612,6 +612,63 @@ public final class SubServer implements PlayableWorld {
     }
 
     /**
+     * 用一个**现成的 LevelStem** 造侧维度（下界/末地），落点自己给。
+     *
+     * <p>与 {@link #createVanillaSideDimension} 的区别：那个只造"和原版一模一样"的
+     * 下界/末地；这个允许传自定义生成器（空岛式虚空下界、岩浆海），
+     * 专门给空岛服/海岛服的岛屿维度用。
+     *
+     * @param entryId 入口 id，同时进存档名与维度 key
+     * @param label   显示名（日志/界面用）
+     * @param spawn   这个维度的落点（重生点）
+     * @return 维度 key；失败返回 null
+     */
+    public ResourceKey<Level> createSideDimension(String entryId, String label,
+                                                  LevelStem stem, long seed,
+                                                  PlayableWorld.SpawnPoint spawn) {
+        return createSideDimension(entryId, label, stem, seed, spawn, null);
+    }
+
+    /**
+     * 同上，但允许指定玩家数据存档归属（侧维度应与所属主维度共享玩家存储，
+     * 否则玩家从下界/末地直接切服或下线重登时会读回进门前的旧背包）。
+     */
+    public ResourceKey<Level> createSideDimension(String entryId, String label,
+                                                  LevelStem stem, long seed,
+                                                  PlayableWorld.SpawnPoint spawn,
+                                                  IsolatedSave playerDataOwner) {
+        String saveName = "hubsuite_" + config.id + "_" + entryId;
+        IsolatedSave sideSave = null;
+        try {
+            sideSave = IsolatedSave.open(server, saveName,
+                    config.displayName + " §7" + label, GameType.SURVIVAL,
+                    Difficulty.NORMAL, false);
+            ResourceKey<Level> dimension = WorldBuilder.dimensionKey(config.id + "_" + entryId);
+            ServerLevel level = WorldBuilder.create(server, sideSave, dimension, stem, seed, true);
+            level.getWorldBorder().setAbsoluteMaxSize(server.getAbsoluteMaxWorldSize());
+            applySpawn(level, spawn);
+            applyWorldBorder(level, rules, spawn);
+            sideSave.register(level);
+            IsolatedSave owner = playerDataOwner != null ? playerDataOwner : sideSave;
+            owner.bindPlayerStorage(dimension);
+            RulesManager.register(dimension, rules);
+            entries.put(entryId, new Entry(entryId, dimension, level, sideSave, spawn, label));
+            HubSuite.logger().info("子服 '{}' 新增侧维度 '{}'：{}（存档 {}）",
+                    config.id, entryId, dimension.identifier(), saveName);
+            return dimension;
+        } catch (Throwable t) {
+            if (sideSave != null) {
+                try {
+                    sideSave.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            HubSuite.logger().error("子服 '{}' 的侧维度 '{}' 创建失败", config.id, entryId, t);
+            return null;
+        }
+    }
+
+    /**
      * 造一个"原版风格"的侧维度（下界或末地）。
      *
      * @param suffix 维度 key 后缀，{@code nether} / {@code end}
@@ -621,26 +678,19 @@ public final class SubServer implements PlayableWorld {
     private ResourceKey<Level> createVanillaSideDimension(String suffix, String label,
                                                           boolean nether, long seed) {
         String saveName = "hubsuite_" + config.id + "_" + suffix;
+        IsolatedSave sideSave = null;
         try {
             LevelStem stem = WorldFactory.vanillaStem(server, nether);
             if (stem == null) {
                 return null;   // 构造失败，WorldFactory 已经打过日志
             }
-            IsolatedSave sideSave = IsolatedSave.open(server, saveName,
+            sideSave = IsolatedSave.open(server, saveName,
                     config.displayName + " §7" + label, GameType.SURVIVAL,
                     Difficulty.NORMAL, false);
             ResourceKey<Level> dimension = WorldBuilder.dimensionKey(config.id + "_" + suffix);
             ServerLevel level = WorldBuilder.create(server, sideSave, dimension, stem, seed, true);
             level.getWorldBorder().setAbsoluteMaxSize(server.getAbsoluteMaxWorldSize());
 
-            /*
-             * 出生点：交给原版算。
-             *
-             * 下界出生点原版是拿主世界出生点 /8 得出来的，我们的下界和子服主维度
-             * 同样是 1:8 关系，所以直接按同一个坐标换算即可。
-             * 末地则固定落在 (100, 50, 0) 的黑曜石平台上 —— 原版
-             * ServerLevel 构造时就会铺那块平台，这里只要把重生点指过去。
-             */
             int sx = (int) Math.floor(primary.spawn().x() / 8.0);
             int sz = (int) Math.floor(primary.spawn().z() / 8.0);
             int sy = nether ? 64 : 50;
@@ -654,22 +704,18 @@ public final class SubServer implements PlayableWorld {
             applyWorldBorder(level, rules, sideSpawn);
 
             sideSave.register(level);
-            /*
-             * 必须把**玩家数据**也绑到这个存档上，和主维度、岛屿维度一样。
-             *
-             * 漏掉这一步的后果（用户实测："从创造服地狱退出游戏再重进，
-             * 背包被带进了大厅"）：PlayerDataRouter 里没有这个维度 →
-             * 玩家在下界里时 resolveFor() 回落到兜底存档（= 大厅），
-             * 于是**下界里保存的背包被写进了大厅的玩家数据文件**，
-             * 下次登录（读的正是大厅那份）就把下界那身东西带进了大厅；
-             * 而 hubsuite_<子服>_nether/players/data 一直是空的（实测）。
-             * 末地同理。
-             */
-            sideSave.bindPlayerStorage(dimension);
+            // 侧维度与所属主维度共享玩家存储，保证进出传送门后背包/经验/末影箱一致
+            primary.save().bindPlayerStorage(dimension);
             RulesManager.register(dimension, rules);
             entries.put(suffix, new Entry(suffix, dimension, level, sideSave, sideSpawn, label));
             return dimension;
         } catch (Throwable t) {
+            if (sideSave != null) {
+                try {
+                    sideSave.close();
+                } catch (Throwable ignored) {
+                }
+            }
             HubSuite.logger().error("子服 '{}' 的{}维度创建失败，将退回原版共用维度",
                     config.id, label, t);
             return null;
@@ -709,61 +755,65 @@ public final class SubServer implements PlayableWorld {
 
         IsolatedSave save = IsolatedSave.open(
                 server, saveName, label, gameType, difficulty, true);
+        try {
+            LevelStem stem = customGenerator != null
+                    ? new LevelStem(WorldFactory.dimensionType(server, "minecraft:overworld"), customGenerator)
+                    : WorldFactory.createStem(server, "minecraft:overworld", worldKind, flatLayers);
+            ResourceKey<Level> dimension = WorldBuilder.dimensionKey(config.id + "_" + entryId);
 
-        LevelStem stem = customGenerator != null
-                ? new LevelStem(WorldFactory.dimensionType(server, "minecraft:overworld"), customGenerator)
-                : WorldFactory.createStem(server, "minecraft:overworld", worldKind, flatLayers);
-        ResourceKey<Level> dimension = WorldBuilder.dimensionKey(config.id + "_" + entryId);
+            ServerLevel level = WorldBuilder.create(server, save, dimension, stem, config.seed, true);
+            level.getWorldBorder().setAbsoluteMaxSize(server.getAbsoluteMaxWorldSize());
 
-        ServerLevel level = WorldBuilder.create(server, save, dimension, stem, config.seed, true);
-        level.getWorldBorder().setAbsoluteMaxSize(server.getAbsoluteMaxWorldSize());
-
-        // 出生点：
-        //   虚空 / 超平坦 → 配置坐标
-        //   自定义生成器（海洋）→ 海上找一个开阔海域，再铺个小平台
-        //   普通地形 → 让原版算地表
-        PlayableWorld.SpawnPoint spawn;
-        if (customGenerator != null) {
-            var oceanSpot = WorldFactory.findOceanSpot(level, level.getSeaLevel());
-            if (oceanSpot != null) {
-                spawn = new PlayableWorld.SpawnPoint(
-                        oceanSpot.getX() + 0.5, oceanSpot.getY(), oceanSpot.getZ() + 0.5, 0.0F, 0.0F);
-                // **故意不铺"海上沙洲"。**
-                //
-                // 原实现在这个维度出生点铺一块半径 4 的沙子平台，但：
-                //   1. 沙子是**重力方块** —— 它被铺在水面上方一格（下方是水，不是固体），
-                //      一收到方块更新就整片变成下落沙沉到海底，在海床上留下一块突兀的沙斑
-                //      （用户实测："我看着它沉下去的"）；
-                //   2. 玩家进海岛服**总是落到自己的岛上** —— IslandService 的入场监听器
-                //      在 PlayerRouter 解析落点**之前**就建好/选好了岛，这个维度出生点
-                //      玩家根本用不到。
-                // 结论：这块沙洲既没必要、又会自己沉掉，直接不要。
+            // 出生点：
+            //   虚空 / 超平坦 → 配置坐标
+            //   自定义生成器（海洋）→ 海上找一个开阔海域，再铺个小平台
+            //   普通地形 → 让原版算地表
+            PlayableWorld.SpawnPoint spawn;
+            if (customGenerator != null) {
+                var oceanSpot = WorldFactory.findOceanSpot(level, level.getSeaLevel());
+                if (oceanSpot != null) {
+                    spawn = new PlayableWorld.SpawnPoint(
+                            oceanSpot.getX() + 0.5, oceanSpot.getY(), oceanSpot.getZ() + 0.5, 0.0F, 0.0F);
+                    // **故意不铺"海上沙洲"。**
+                    //
+                    // 原实现在这个维度出生点铺一块半径 4 的沙子平台，但：
+                    //   1. 沙子是**重力方块** —— 它被铺在水面上方一格（下方是水，不是固体），
+                    //      一收到方块更新就整片变成下落沙沉到海底，在海床上留下一块突兀的沙斑
+                    //      （用户实测："我看着它沉下去的"）；
+                    //   2. 玩家进海岛服**总是落到自己的岛上** —— IslandService 的入场监听器
+                    //      在 PlayerRouter 解析落点**之前**就建好/选好了岛，这个维度出生点
+                    //      玩家根本用不到。
+                    // 结论：这块沙洲既没必要、又会自己沉掉，直接不要。
+                } else {
+                    spawn = new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
+                            config.spawnYaw, config.spawnPitch);
+                }
+            } else if (worldKind == HubSuiteConfig.WorldKind.NORMAL) {
+                PlayableWorld.SpawnPoint vanilla = calculateVanillaSpawn(server, level, config);
+                spawn = vanilla != null && hasGroundBelow(level, vanilla.x(), vanilla.y(), vanilla.z())
+                        ? sanitizeSpawn(level, config.id + "/" + entryId, vanilla)
+                        : new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
+                                config.spawnYaw, config.spawnPitch);
             } else {
                 spawn = new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
                         config.spawnYaw, config.spawnPitch);
             }
-        } else if (worldKind == HubSuiteConfig.WorldKind.NORMAL) {
-            PlayableWorld.SpawnPoint vanilla = calculateVanillaSpawn(server, level, config);
-            spawn = vanilla != null && hasGroundBelow(level, vanilla.x(), vanilla.y(), vanilla.z())
-                    ? sanitizeSpawn(level, config.id + "/" + entryId, vanilla)
-                    : new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
-                            config.spawnYaw, config.spawnPitch);
-        } else {
-            spawn = new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
-                    config.spawnYaw, config.spawnPitch);
+
+            applySpawn(level, spawn);
+            applyWorldBorder(level, rules, spawn);
+            save.register(level);
+            save.bindPlayerStorage(dimension);
+            RulesManager.register(dimension, rules);
+
+            Entry entry = new Entry(entryId, dimension, level, save, spawn, label);
+            entries.put(entryId, entry);
+            HubSuite.logger().info("子服 '{}' 新增维度 '{}'：{}（存档 {}）",
+                    config.id, entryId, dimension.identifier(), saveName);
+            return entry;
+        } catch (Throwable t) {
+            save.close();
+            throw t;
         }
-
-        applySpawn(level, spawn);
-        applyWorldBorder(level, rules, spawn);
-        save.register(level);
-        save.bindPlayerStorage(dimension);
-        RulesManager.register(dimension, rules);
-
-        Entry entry = new Entry(entryId, dimension, level, save, spawn, label);
-        entries.put(entryId, entry);
-        HubSuite.logger().info("子服 '{}' 新增维度 '{}'：{}（存档 {}）",
-                config.id, entryId, dimension.identifier(), saveName);
-        return entry;
     }
 
     /** 还没铺成的出生平台（等区块加载）。 */
@@ -1148,6 +1198,11 @@ public final class SubServer implements PlayableWorld {
     }
 
     public void close() {
+        ALL.remove(this);
+        pendingSpawnFixes.removeIf(p -> p.server() == server && entries.values().stream()
+                .anyMatch(e -> e.level() == p.level()));
+        pendingPlatforms.removeIf(p -> entries.values().stream()
+                .anyMatch(e -> e.level() == p.level()));
         for (Entry entry : entries.values()) {
             RulesManager.unregister(entry.dimension());
             ServerLevelsAccess.remove(server, entry.dimension());

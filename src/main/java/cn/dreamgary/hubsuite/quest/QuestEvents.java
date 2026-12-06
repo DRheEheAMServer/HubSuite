@@ -88,6 +88,29 @@ public final class QuestEvents {
                     }
                 });
 
+        // 进入维度 / 岛型（GoalType.ENTER）
+        cn.dreamgary.hubsuite.world.PlayerRouter.addEntryListener((player, world, level) -> {
+            try {
+                var manager = HubSuite.quests();
+                if (manager == null || !manager.config().enabled || player == null || level == null) {
+                    return;
+                }
+                var islands = HubSuite.islands();
+                if (islands == null || !islands.isSkyblock(level)) {
+                    return;
+                }
+                if (world != null) {
+                    manager.advance(player, Quest.GoalType.ENTER, world.id(), 1);
+                }
+                islands.typeOf(level).ifPresent(type ->
+                        manager.advance(player, Quest.GoalType.ENTER, type.id(), 1));
+                manager.advance(player, Quest.GoalType.ENTER,
+                        level.dimension().identifier().getPath(), 1);
+            } catch (Throwable t) {
+                HubSuite.logger().error("任务系统：进入维度统计失败", t);
+            }
+        });
+
         // 到达高度 + 持有量同步（每 20 tick = 1 秒）
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             tickCounter++;
