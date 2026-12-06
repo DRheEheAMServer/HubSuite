@@ -115,12 +115,14 @@ public final class MagicRegistry {
         });
         TrinketEngine.register();
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, env) ->
-                dispatcher.register(Commands.literal("trinket").executes(ctx -> {
-                    if (ctx.getSource().getEntity() instanceof ServerPlayer sp) {
-                        TrinketStorage.openMenu(sp);
-                    }
-                    return Command.SINGLE_SUCCESS;
-                })));
+                dispatcher.register(Commands.literal("trinket")
+                        .requires(src -> !(src.getEntity() instanceof ServerPlayer sp) || MagicScope.allowed(sp.level()))
+                        .executes(ctx -> {
+                            if (ctx.getSource().getEntity() instanceof ServerPlayer sp) {
+                                TrinketStorage.openMenu(sp);
+                            }
+                            return Command.SINGLE_SUCCESS;
+                        })));
 
         HubSuite.logger().info("虚月律魔法系统已就绪（经典空岛专属：5 方块 / 11 物品 + 5 格饰品栏）");
     }

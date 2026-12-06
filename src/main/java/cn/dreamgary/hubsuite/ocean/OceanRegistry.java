@@ -56,13 +56,19 @@ public final class OceanRegistry {
         OceanEventManager.register();
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, env) -> {
-            dispatcher.register(Commands.literal("fishdex").executes(ctx -> {
-                if (ctx.getSource().getEntity() instanceof ServerPlayer sp) {
-                    FishdexMenu.open(sp);
-                }
-                return Command.SINGLE_SUCCESS;
-            }));
+            dispatcher.register(Commands.literal("fishdex")
+                    .requires(src -> !(src.getEntity() instanceof ServerPlayer sp)
+                            || FishdexStorage.isInOceanWorld(sp))
+                    .executes(ctx -> {
+                        if (ctx.getSource().getEntity() instanceof ServerPlayer sp) {
+                            FishdexMenu.open(sp);
+                        }
+                        return Command.SINGLE_SUCCESS;
+                    }));
             dispatcher.register(Commands.literal("oceanevent")
+                    .requires(src -> !(src.getEntity() instanceof ServerPlayer sp)
+                            || FishdexStorage.isInOceanWorld(sp)
+                            || HubSuite.permissions().hasAdminPermission(sp))
                     .executes(ctx -> {
                         var ev = OceanEventManager.activeEvent();
                         ctx.getSource().sendSuccess(() -> Component.literal(ev == null

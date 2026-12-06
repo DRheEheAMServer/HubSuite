@@ -194,7 +194,9 @@ public final class NpcManager {
         if (PENDING_SPAWNS.isEmpty()) {
             return;
         }
-        for (PendingMenu pending : PENDING_SPAWNS) {
+        List<PendingMenu> batch = new ArrayList<>(PENDING_SPAWNS);
+        PENDING_SPAWNS.clear();
+        for (PendingMenu pending : batch) {
             try {
                 HubNpc npc = HubNpc.createMenu(pending.config(), pending.name());
                 // 坐标是相对该维度出生点的偏移 —— 空岛服大厅地板在 Y=100、

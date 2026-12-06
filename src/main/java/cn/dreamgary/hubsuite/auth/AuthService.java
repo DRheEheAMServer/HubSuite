@@ -142,6 +142,18 @@ public final class AuthService {
         }
     }
 
+    /** 后台校验会话是否有效，结果回到服务端线程。 */
+    public void sessionValidAsync(UUID uuid, String ip, long now,
+                                  java.util.function.Consumer<Boolean> callback) {
+        try {
+            CompletableFuture.supplyAsync(() -> sessionValid(uuid, ip, now), worker)
+                    .thenAccept(valid -> scheduler.execute(() -> callback.accept(valid)));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            HubSuite.logger().warn("会话校验队列已满（{}），暂按需登录处理：{}", uuid, e.toString());
+            scheduler.execute(() -> callback.accept(false));
+        }
+    }
+
     /** 后台校验密码，结果回到服务端线程。 */
     public void loginAsync(String username, UUID uuid, String password, String ip,
                            java.util.function.Consumer<Result> callback) {

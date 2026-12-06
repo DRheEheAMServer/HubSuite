@@ -142,6 +142,7 @@ public final class PlayerRouter {
         // 空岛服是一个"多维度子服"：hub → classic 的场所 id 都是 "skyblock"，
         // 用 id 比较会跳过暂存，玩家在大厅里捡的东西一到岛上就没了（实测）。
         boolean dimensionChanged = !player.level().dimension().equals(level.dimension());
+        boolean shouldSwapState = dimensionChanged || from == null;
         if (from != null && dimensionChanged) {
             // 切服前先关闭打开中的容器（工作台/箱子/装配台等），防止带着光标或容器格跨服
             player.closeContainer();
@@ -183,7 +184,10 @@ public final class PlayerRouter {
 
             // 步骤 2a：套用目标场所的状态（独立背包）。
             //          首次进入该场所会得到一份全新状态。
-            PlayerStateStash.apply(player, level.dimension());
+            //          同维度内传送绝不能重新 apply（否则会拿 STASH 旧快照覆盖当前背包，导致刷物/丢物）。
+            if (shouldSwapState) {
+                PlayerStateStash.apply(player, level.dimension());
+            }
 
             // 步骤 2b：解析这个玩家在该场所的**出生点**。
             //
@@ -239,7 +243,9 @@ public final class PlayerRouter {
 
             // 步骤 4b：登出时骑着的船/矿车要骑回来。
             //   必须排在传送**之后** —— 要找的那条船在目标维度里。
-            PlayerStateStash.restoreMount(player, level.dimension());
+            if (shouldSwapState) {
+                PlayerStateStash.restoreMount(player, level.dimension());
+            }
 
             // 步骤 5：把重生点强制绑到"当前所在的场所"（空岛服绑到玩家自己的岛上）。
             //
@@ -261,7 +267,9 @@ public final class PlayerRouter {
              * 不换的话，玩家继续拿着旧对象，而旧对象的文件路径构造时就烧死了 ——
              * 实测现象就是"服务器之间的成就没有隔离"。
              */
-            AuxDataRouter.rebindAfterTeleport(player);
+            if (shouldSwapState) {
+                AuxDataRouter.rebindAfterTeleport(player);
+            }
 
             /*
              * 重发命令树。
@@ -275,9 +283,20 @@ public final class PlayerRouter {
                 var server = player.level().getServer();
                 if (server != null) {
                     server.getCommands().sendCommands(player);
+                    // 清理非本子服/空岛作用域的配方书解锁项，避免配方书（绿书）跨服显示
+                    var dimId = level.dimension().identifier();
+                    var disallowed = server.getRecipeManager().getRecipes().stream()
+                            .filter(h -> cn.dreamgary.hubsuite.item.HubSuiteItemDefs.NAMESPACE
+                                    .equals(h.id().identifier().getNamespace())
+                                    && !cn.dreamgary.hubsuite.item.ContentScope
+                                            .isRecipeAllowed(h.id().identifier(), dimId))
+                            .toList();
+                    if (!disallowed.isEmpty()) {
+                        player.resetRecipes(disallowed);
+                    }
                 }
             } catch (Throwable t) {
-                HubSuite.logger().debug("重发命令树失败：{}", t.toString());
+                HubSuite.logger().debug("重发命令树或过滤配方书失败：{}", t.toString());
             }
 
             HubSuite.logger().info("切服完成：{} 现在位于 {}（{}，{} 人）",
@@ -298,11 +317,13 @@ public final class PlayerRouter {
              * 此刻 player.level() 还是**原维度**（传送没成功），而原维度的状态
              * 就在内存暂存/它的玩家数据文件里，直接再 apply 一次即可回到原样。
              */
-            try {
-                PlayerStateStash.apply(player, player.level().dimension());
-            } catch (Throwable rollbackFailed) {
-                HubSuite.logger().error("传送失败后回滚玩家状态也失败了（{}）",
-                        player.getName().getString(), rollbackFailed);
+            if (shouldSwapState) {
+                try {
+                    PlayerStateStash.apply(player, player.level().dimension());
+                } catch (Throwable rollbackFailed) {
+                    HubSuite.logger().error("传送失败后回滚玩家状态也失败了（{}）",
+                            player.getName().getString(), rollbackFailed);
+                }
             }
             player.sendSystemMessage(Component.literal("\u00A7c传送失败，请联系管理员查看控制台。"));
             return false;

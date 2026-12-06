@@ -49,6 +49,13 @@ public final class HubSuiteCreativeTabs {
     /** 标签页里放什么（按 id，两端各自解析成自己那份物品）。 */
     private static final List<Identifier> CONTENT_IDS = buildContentIds();
 
+    /** 客户端按当前维度动态过滤物品栏；服务端保持 null，完整注册不截断。 */
+    private static volatile java.util.function.Supplier<Identifier> activeDimensionSupplier;
+
+    public static void setActiveDimensionSupplier(java.util.function.Supplier<Identifier> supplier) {
+        activeDimensionSupplier = supplier;
+    }
+
     private static List<Identifier> buildContentIds() {
         List<Identifier> ids = new ArrayList<>();
         ids.add(HubSuiteItemDefs.NETHER_STRING.id());
@@ -89,8 +96,13 @@ public final class HubSuiteCreativeTabs {
 
     /** 标签页内容：按 id 从物品注册表取，取不到（未注册）就跳过。 */
     private static List<Item> contents() {
+        java.util.function.Supplier<Identifier> supplier = activeDimensionSupplier;
+        Identifier activeDim = supplier == null ? null : supplier.get();
         List<Item> items = new ArrayList<>(CONTENT_IDS.size());
         for (Identifier id : CONTENT_IDS) {
+            if (supplier != null && !ContentScope.isItemAllowed(id, activeDim)) {
+                continue;
+            }
             Item item = BuiltInRegistries.ITEM.getValue(id);
             if (item != Items.AIR) {
                 items.add(item);

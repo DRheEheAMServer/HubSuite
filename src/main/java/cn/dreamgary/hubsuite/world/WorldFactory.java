@@ -174,7 +174,7 @@ public final class WorldFactory {
                     double angle = (Math.PI * 2 / 16) * i + ring * 0.41;
                     int x = (int) Math.round(Math.cos(angle) * r);
                     int z = (int) Math.round(Math.sin(angle) * r);
-                    var key = level.getNoiseBiome(x >> 2, quartY, z >> 2).unwrapKey().orElse(null);
+                    var key = level.getUncachedNoiseBiome(x >> 2, quartY, z >> 2).unwrapKey().orElse(null);
                     // 名单只有一份，来自生成器本身：抄第二份必然和生成器对不上
                     // （踩过坑，见 OceanWorldGenerator#oceanBiomeIds 的说明）
                     if (key != null && OceanWorldGenerator.isOceanBiome(key.identifier().getPath())) {

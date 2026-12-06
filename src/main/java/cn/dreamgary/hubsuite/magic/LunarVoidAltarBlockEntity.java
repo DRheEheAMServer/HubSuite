@@ -167,6 +167,10 @@ public class LunarVoidAltarBlockEntity extends BlockEntity implements WorldlyCon
         }
 
         if (!be.isRunning()) {
+            // 未启动仪式时，若有玩家手持基座/祭坛靠近，则在缺失基座的位置亮起粒子定位柱
+            if (sl.getGameTime() % 10L == 0L && hasNearbyBuilder(sl, pos)) {
+                spawnMissingPedestalHints(sl, pos);
+            }
             return;
         }
         if (DaylightExposure.isExposedDaylight(sl, pos.above())) {
@@ -359,9 +363,51 @@ public class LunarVoidAltarBlockEntity extends BlockEntity implements WorldlyCon
     }
 
     @Override
+    public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+        super.preRemoveSideEffects(pos, state);
+        if (level instanceof ServerLevel sl) {
+            clearDisplay(sl);
+        }
+    }
+
+    @Override
     protected void saveAdditional(net.minecraft.world.level.storage.ValueOutput output) {
         super.saveAdditional(output);
         ContainerHelper.saveAllItems(output, items);
+    }
+
+    private static boolean hasNearbyBuilder(ServerLevel sl, BlockPos altarPos) {
+        for (ServerPlayer sp : sl.players()) {
+            if (sp.blockPosition().distToCenterSqr(
+                    altarPos.getX() + 0.5, altarPos.getY() + 0.5, altarPos.getZ() + 0.5) > 100.0) {
+                continue;
+            }
+            if (isAltarBuilderItem(sp.getMainHandItem()) || isAltarBuilderItem(sp.getOffhandItem())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAltarBuilderItem(ItemStack stack) {
+        return !stack.isEmpty()
+                && (stack.is(MagicRegistry.MAGIC_PEDESTAL.asItem())
+                        || stack.is(MagicRegistry.LUNAR_VOID_ALTAR.asItem()));
+    }
+
+    private static void spawnMissingPedestalHints(ServerLevel sl, BlockPos altarPos) {
+        for (int[] off : PEDESTAL_OFFSETS) {
+            BlockPos target = altarPos.offset(off[0], 0, off[1]);
+            if (sl.getBlockEntity(target) instanceof MagicPedestalBlockEntity) {
+                continue;
+            }
+            sl.sendParticles(ParticleTypes.END_ROD,
+                    target.getX() + 0.5, target.getY() + 0.35, target.getZ() + 0.5,
+                    1, 0.0, 0.0, 0.0, 0.0);
+            sl.sendParticles(ParticleTypes.END_ROD,
+                    target.getX() + 0.5, target.getY() + 0.85, target.getZ() + 0.5,
+                    1, 0.0, 0.0, 0.0, 0.0);
+        }
     }
 
     @Override

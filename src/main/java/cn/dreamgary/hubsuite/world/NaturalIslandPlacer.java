@@ -342,7 +342,13 @@ public final class NaturalIslandPlacer {
                 HubSuite.logger().warn("自然岛宝箱里的物资 '{}' 不存在，已忽略。", text);
                 continue;
             }
-            result.add(new ItemStack(item, Math.min(amount, item.getDefaultMaxStackSize() * 4)));
+            int left = Math.min(amount, item.getDefaultMaxStackSize() * 4);
+            int maxStack = Math.max(1, item.getDefaultMaxStackSize());
+            while (left > 0) {
+                int take = Math.min(left, maxStack);
+                result.add(new ItemStack(item, take));
+                left -= take;
+            }
         }
         return result;
     }

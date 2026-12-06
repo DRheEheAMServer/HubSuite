@@ -64,6 +64,7 @@ public abstract class PortalBlockDestinationMixin {
         if (original == null || fromLevel == null || entity == null) {
             return original;
         }
+        boolean managed = PortalLinks.isManagedDimension(fromLevel.dimension());
         try {
             ServerLevel vanillaTarget = original.newLevel();
             if (vanillaTarget == null) {
@@ -86,7 +87,7 @@ public abstract class PortalBlockDestinationMixin {
             }
             ServerLevel destination = PortalLinks.levelOf(fromLevel.getServer(), redirected);
             if (destination == null) {
-                return original;
+                return managed ? null : original;
             }
 
             // 末地传送门（进末地黑曜石平台 / 从末地返回子服主维度）：绝不调用 PortalForcer 建下界门
@@ -155,7 +156,7 @@ public abstract class PortalBlockDestinationMixin {
             Vec3 landPos = this.hubsuite$findOrCreateExit(destination, entity, fromPos,
                     scaledPos, destinationIsNether);
             if (landPos == null) {
-                return original;   // 建门失败（例如超出世界边界）→ 不改变原版行为
+                return managed ? null : original;   // 受管维度建门失败时取消传送，防止跨服逃逸
             }
             /*
              * 朝向沿用原版返回值的 yaw/xRot（原版在 createDimensionTransition 里
@@ -170,9 +171,9 @@ public abstract class PortalBlockDestinationMixin {
                     Relative.union(Relative.DELTA, Relative.ROTATION),
                     original.postTeleportTransition());
         } catch (Throwable t) {
-            // 绝不能因为重定向失败就把玩家卡在传送门里
-            HubSuite.logger().warn("重定向传送门出口失败，沿用原版行为：{}", t.toString());
-            return original;
+            // 受管维度绝不能回落到原版共享维度（否则会跨服逃逸）
+            HubSuite.logger().warn("重定向传送门出口失败：{}", t.toString());
+            return managed ? null : original;
         }
     }
 
@@ -263,6 +264,9 @@ public abstract class PortalBlockDestinationMixin {
                 for (int dx = -1; dx <= 1 && !needsSupport; dx++) {
                     for (int dz = -1; dz <= 1; dz++) {
                         BlockPos check = new BlockPos(portalMin.getX() + dx, baseY, portalMin.getZ() + dz);
+                        if (level.getChunkSource().getChunkNow(check.getX() >> 4, check.getZ() >> 4) == null) {
+                            continue;
+                        }
                         BlockState st = level.getBlockState(check);
                         if (st.isAir() || !st.getFluidState().isEmpty()) {
                             needsSupport = true;

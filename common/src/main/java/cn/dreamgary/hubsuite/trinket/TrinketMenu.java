@@ -1,12 +1,11 @@
 package cn.dreamgary.hubsuite.trinket;
 
-import cn.dreamgary.hubsuite.ui.UiLayout;
-import cn.dreamgary.hubsuite.ui.UiLayouts;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.flag.FeatureFlags;
@@ -16,12 +15,22 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Curios 风格 5 格饰品栏菜单（双端共用，走通用 {@code UiLayouts.TRINKETS} 渲染）。
+ * Curios 风格 5 格饰品栏菜单（双端共用）：左侧 28px 侧栏对接原版 176×166 背包（含 4 护甲 + 副手）。
  */
 public class TrinketMenu extends AbstractContainerMenu {
 
     public static final Identifier ID = Identifier.fromNamespaceAndPath("hubsuite", "trinkets");
-    public static final UiLayout LAYOUT = UiLayouts.TRINKETS;
+    public static final int DOCK_WIDTH = 28;
+    public static final int IMAGE_WIDTH = DOCK_WIDTH + 176;
+    public static final int IMAGE_HEIGHT = 166;
+
+    private static final EquipmentSlot[] ARMOR_SLOTS = {
+            EquipmentSlot.HEAD,
+            EquipmentSlot.CHEST,
+            EquipmentSlot.LEGS,
+            EquipmentSlot.FEET
+    };
+    private static final int[] ARMOR_INV_INDICES = {39, 38, 37, 36};
 
     public static MenuType<TrinketMenu> registerType() {
         return Registry.register(BuiltInRegistries.MENU, ID,
@@ -44,9 +53,9 @@ public class TrinketMenu extends AbstractContainerMenu {
         super(menuType(), containerId);
         this.trinkets = trinkets;
 
+        // 0..4: 左侧 Curios 风格 5 格饰品槽
         for (TrinketSlotType type : TrinketSlotType.values()) {
-            UiLayout.SlotFrame f = LAYOUT.frames().get(type.index());
-            addSlot(new Slot(trinkets, type.index(), f.x(), f.y()) {
+            addSlot(new Slot(trinkets, type.index(), 7, 12 + type.index() * 18) {
                 @Override
                 public boolean mayPlace(ItemStack stack) {
                     return TrinketDefs.accepts(type, stack);
@@ -59,18 +68,43 @@ public class TrinketMenu extends AbstractContainerMenu {
             });
         }
 
-        // 玩家背包（与 LAYOUT 高度 166 对齐：主背包 y=84，快捷栏 y=142）
-        int invTop = LAYOUT.height() - 82;
+        // 5..31: 玩家主背包 3×9（与原版 inventory.png 对齐：x = DOCK_WIDTH + 8, y = 84）
+        int invLeft = DOCK_WIDTH + 8;
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 addSlot(new Slot(playerInventory, col + row * 9 + 9,
-                        8 + col * 18, invTop + row * 18));
+                        invLeft + col * 18, 84 + row * 18));
             }
         }
-        int hotbarTop = invTop + 58;
+
+        // 32..40: 快捷栏 9 格（y = 142）
         for (int col = 0; col < 9; col++) {
-            addSlot(new Slot(playerInventory, col, 8 + col * 18, hotbarTop));
+            addSlot(new Slot(playerInventory, col, invLeft + col * 18, 142));
         }
+
+        // 41..44: 4 格护甲槽（x = DOCK_WIDTH + 8, y = 8, 26, 44, 62）
+        for (int i = 0; i < ARMOR_SLOTS.length; i++) {
+            EquipmentSlot eqSlot = ARMOR_SLOTS[i];
+            int invIdx = ARMOR_INV_INDICES[i];
+            addSlot(new Slot(playerInventory, invIdx, invLeft, 8 + i * 18) {
+                @Override
+                public boolean mayPlace(ItemStack stack) {
+                    return playerInventory.player.getEquipmentSlotForItem(stack) == eqSlot;
+                }
+
+                @Override
+                public int getMaxStackSize() {
+                    return 1;
+                }
+            });
+        }
+
+        // 45: 副手槽（x = DOCK_WIDTH + 77, y = 62）
+        addSlot(new Slot(playerInventory, 40, DOCK_WIDTH + 77, 62));
+    }
+
+    public Container trinketContainer() {
+        return trinkets;
     }
 
     @Override
@@ -87,13 +121,27 @@ public class TrinketMenu extends AbstractContainerMenu {
         ItemStack stack = slot.getItem();
         ItemStack copy = stack.copy();
         int trinketCount = TrinketSlotType.SLOT_COUNT;
-        if (index < trinketCount) {
-            if (!moveItemStackTo(stack, trinketCount, slots.size(), true)) {
+        int invStart = trinketCount;
+        int invEnd = invStart + 36;
+        if (index < trinketCount || index >= invEnd) {
+            if (!moveItemStackTo(stack, invStart, invEnd, false)) {
                 return ItemStack.EMPTY;
             }
         } else {
-            if (!TrinketDefs.isTrinket(stack) || !moveItemStackTo(stack, 0, trinketCount, false)) {
-                return ItemStack.EMPTY;
+            if (TrinketDefs.isTrinket(stack)) {
+                if (!moveItemStackTo(stack, 0, trinketCount, false)) {
+                    return ItemStack.EMPTY;
+                }
+            } else {
+                EquipmentSlot eq = player.getEquipmentSlotForItem(stack);
+                if (eq.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
+                    int armorSlotIdx = invEnd + (3 - eq.getIndex());
+                    if (!moveItemStackTo(stack, armorSlotIdx, armorSlotIdx + 1, false)) {
+                        return ItemStack.EMPTY;
+                    }
+                } else {
+                    return ItemStack.EMPTY;
+                }
             }
         }
         if (stack.isEmpty()) {

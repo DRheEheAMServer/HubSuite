@@ -755,61 +755,65 @@ public final class SubServer implements PlayableWorld {
 
         IsolatedSave save = IsolatedSave.open(
                 server, saveName, label, gameType, difficulty, true);
+        try {
+            LevelStem stem = customGenerator != null
+                    ? new LevelStem(WorldFactory.dimensionType(server, "minecraft:overworld"), customGenerator)
+                    : WorldFactory.createStem(server, "minecraft:overworld", worldKind, flatLayers);
+            ResourceKey<Level> dimension = WorldBuilder.dimensionKey(config.id + "_" + entryId);
 
-        LevelStem stem = customGenerator != null
-                ? new LevelStem(WorldFactory.dimensionType(server, "minecraft:overworld"), customGenerator)
-                : WorldFactory.createStem(server, "minecraft:overworld", worldKind, flatLayers);
-        ResourceKey<Level> dimension = WorldBuilder.dimensionKey(config.id + "_" + entryId);
+            ServerLevel level = WorldBuilder.create(server, save, dimension, stem, config.seed, true);
+            level.getWorldBorder().setAbsoluteMaxSize(server.getAbsoluteMaxWorldSize());
 
-        ServerLevel level = WorldBuilder.create(server, save, dimension, stem, config.seed, true);
-        level.getWorldBorder().setAbsoluteMaxSize(server.getAbsoluteMaxWorldSize());
-
-        // 出生点：
-        //   虚空 / 超平坦 → 配置坐标
-        //   自定义生成器（海洋）→ 海上找一个开阔海域，再铺个小平台
-        //   普通地形 → 让原版算地表
-        PlayableWorld.SpawnPoint spawn;
-        if (customGenerator != null) {
-            var oceanSpot = WorldFactory.findOceanSpot(level, level.getSeaLevel());
-            if (oceanSpot != null) {
-                spawn = new PlayableWorld.SpawnPoint(
-                        oceanSpot.getX() + 0.5, oceanSpot.getY(), oceanSpot.getZ() + 0.5, 0.0F, 0.0F);
-                // **故意不铺"海上沙洲"。**
-                //
-                // 原实现在这个维度出生点铺一块半径 4 的沙子平台，但：
-                //   1. 沙子是**重力方块** —— 它被铺在水面上方一格（下方是水，不是固体），
-                //      一收到方块更新就整片变成下落沙沉到海底，在海床上留下一块突兀的沙斑
-                //      （用户实测："我看着它沉下去的"）；
-                //   2. 玩家进海岛服**总是落到自己的岛上** —— IslandService 的入场监听器
-                //      在 PlayerRouter 解析落点**之前**就建好/选好了岛，这个维度出生点
-                //      玩家根本用不到。
-                // 结论：这块沙洲既没必要、又会自己沉掉，直接不要。
+            // 出生点：
+            //   虚空 / 超平坦 → 配置坐标
+            //   自定义生成器（海洋）→ 海上找一个开阔海域，再铺个小平台
+            //   普通地形 → 让原版算地表
+            PlayableWorld.SpawnPoint spawn;
+            if (customGenerator != null) {
+                var oceanSpot = WorldFactory.findOceanSpot(level, level.getSeaLevel());
+                if (oceanSpot != null) {
+                    spawn = new PlayableWorld.SpawnPoint(
+                            oceanSpot.getX() + 0.5, oceanSpot.getY(), oceanSpot.getZ() + 0.5, 0.0F, 0.0F);
+                    // **故意不铺"海上沙洲"。**
+                    //
+                    // 原实现在这个维度出生点铺一块半径 4 的沙子平台，但：
+                    //   1. 沙子是**重力方块** —— 它被铺在水面上方一格（下方是水，不是固体），
+                    //      一收到方块更新就整片变成下落沙沉到海底，在海床上留下一块突兀的沙斑
+                    //      （用户实测："我看着它沉下去的"）；
+                    //   2. 玩家进海岛服**总是落到自己的岛上** —— IslandService 的入场监听器
+                    //      在 PlayerRouter 解析落点**之前**就建好/选好了岛，这个维度出生点
+                    //      玩家根本用不到。
+                    // 结论：这块沙洲既没必要、又会自己沉掉，直接不要。
+                } else {
+                    spawn = new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
+                            config.spawnYaw, config.spawnPitch);
+                }
+            } else if (worldKind == HubSuiteConfig.WorldKind.NORMAL) {
+                PlayableWorld.SpawnPoint vanilla = calculateVanillaSpawn(server, level, config);
+                spawn = vanilla != null && hasGroundBelow(level, vanilla.x(), vanilla.y(), vanilla.z())
+                        ? sanitizeSpawn(level, config.id + "/" + entryId, vanilla)
+                        : new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
+                                config.spawnYaw, config.spawnPitch);
             } else {
                 spawn = new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
                         config.spawnYaw, config.spawnPitch);
             }
-        } else if (worldKind == HubSuiteConfig.WorldKind.NORMAL) {
-            PlayableWorld.SpawnPoint vanilla = calculateVanillaSpawn(server, level, config);
-            spawn = vanilla != null && hasGroundBelow(level, vanilla.x(), vanilla.y(), vanilla.z())
-                    ? sanitizeSpawn(level, config.id + "/" + entryId, vanilla)
-                    : new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
-                            config.spawnYaw, config.spawnPitch);
-        } else {
-            spawn = new PlayableWorld.SpawnPoint(config.spawnX, config.spawnY, config.spawnZ,
-                    config.spawnYaw, config.spawnPitch);
+
+            applySpawn(level, spawn);
+            applyWorldBorder(level, rules, spawn);
+            save.register(level);
+            save.bindPlayerStorage(dimension);
+            RulesManager.register(dimension, rules);
+
+            Entry entry = new Entry(entryId, dimension, level, save, spawn, label);
+            entries.put(entryId, entry);
+            HubSuite.logger().info("子服 '{}' 新增维度 '{}'：{}（存档 {}）",
+                    config.id, entryId, dimension.identifier(), saveName);
+            return entry;
+        } catch (Throwable t) {
+            save.close();
+            throw t;
         }
-
-        applySpawn(level, spawn);
-        applyWorldBorder(level, rules, spawn);
-        save.register(level);
-        save.bindPlayerStorage(dimension);
-        RulesManager.register(dimension, rules);
-
-        Entry entry = new Entry(entryId, dimension, level, save, spawn, label);
-        entries.put(entryId, entry);
-        HubSuite.logger().info("子服 '{}' 新增维度 '{}'：{}（存档 {}）",
-                config.id, entryId, dimension.identifier(), saveName);
-        return entry;
     }
 
     /** 还没铺成的出生平台（等区块加载）。 */

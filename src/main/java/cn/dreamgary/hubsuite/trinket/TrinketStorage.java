@@ -70,6 +70,10 @@ public final class TrinketStorage {
         if (player == null || stack == null || stack.isEmpty()) {
             return false;
         }
+        if (!MagicScope.allowed(player.level())) {
+            player.sendSystemMessage(Component.literal("\u00A77虚月饰品栏只能在经典空岛使用。"), true);
+            return false;
+        }
         TrinketDefs.Def def = TrinketDefs.of(stack);
         if (def == null) {
             return false;
@@ -114,7 +118,8 @@ public final class TrinketStorage {
             snap[i] = box.getItem(i).copy();
         }
         String dimId = dimension.identifier().toString();
-        STASH.computeIfAbsent(player.getUUID(), k -> new ConcurrentHashMap<>()).put(dimId, snap);
+        STASH.computeIfAbsent(player.getUUID(), k -> loadFromDisk(k, player.level().getServer()))
+                .put(dimId, snap);
         saveToDisk(player.getUUID(), player.level().getServer());
     }
 
@@ -136,16 +141,46 @@ public final class TrinketStorage {
         if (player == null || dimension == null) {
             return;
         }
-        String dimId = dimension.identifier().toString();
+        ResourceKey<Level> canonical = cn.dreamgary.hubsuite.world.PortalLinks.parentOverworld(dimension);
+        if (canonical == null) {
+            canonical = dimension;
+        }
+        String dimId = canonical.identifier().toString();
         ItemStack[] empty = emptyArray();
-        STASH.computeIfAbsent(player.getUUID(), k -> new ConcurrentHashMap<>()).put(dimId, empty);
-        if (player.level().dimension().equals(dimension)) {
+        STASH.computeIfAbsent(player.getUUID(), k -> loadFromDisk(k, player.level().getServer()))
+                .put(dimId, empty);
+        ResourceKey<Level> playerCanonical = cn.dreamgary.hubsuite.world.PortalLinks.parentOverworld(
+                player.level().dimension());
+        if (canonical.equals(playerCanonical)) {
             SimpleContainer box = container(player);
             for (int i = 0; i < TrinketSlotType.SLOT_COUNT; i++) {
                 box.setItem(i, ItemStack.EMPTY);
             }
         }
         saveToDisk(player.getUUID(), player.level().getServer());
+    }
+
+    /** 玩家下线时：先把当前 ACTIVE 容器里的饰品采集回 STASH 并落盘，再清理内存。 */
+    public static void captureAndForget(ServerPlayer player, MinecraftServer server) {
+        if (player == null) {
+            return;
+        }
+        UUID uuid = player.getUUID();
+        SimpleContainer box = ACTIVE.get(uuid);
+        if (box != null && player.level() != null) {
+            ResourceKey<Level> canonical = cn.dreamgary.hubsuite.world.PortalLinks.parentOverworld(
+                    player.level().dimension());
+            if (canonical == null) {
+                canonical = player.level().dimension();
+            }
+            ItemStack[] snap = new ItemStack[TrinketSlotType.SLOT_COUNT];
+            for (int i = 0; i < snap.length; i++) {
+                snap[i] = box.getItem(i).copy();
+            }
+            STASH.computeIfAbsent(uuid, k -> loadFromDisk(k, server))
+                    .put(canonical.identifier().toString(), snap);
+        }
+        forget(uuid, server);
     }
 
     public static void forget(UUID uuid, MinecraftServer server) {
@@ -158,9 +193,36 @@ public final class TrinketStorage {
     }
 
     public static void saveAll(MinecraftServer server) {
+        if (server != null) {
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                if (player instanceof cn.dreamgary.hubsuite.fake.MarkedFakePlayer) {
+                    continue;
+                }
+                UUID uuid = player.getUUID();
+                SimpleContainer box = ACTIVE.get(uuid);
+                if (box != null && player.level() != null) {
+                    ResourceKey<Level> canonical = cn.dreamgary.hubsuite.world.PortalLinks.parentOverworld(
+                            player.level().dimension());
+                    if (canonical == null) {
+                        canonical = player.level().dimension();
+                    }
+                    ItemStack[] snap = new ItemStack[TrinketSlotType.SLOT_COUNT];
+                    for (int i = 0; i < snap.length; i++) {
+                        snap[i] = box.getItem(i).copy();
+                    }
+                    STASH.computeIfAbsent(uuid, k -> loadFromDisk(k, server))
+                            .put(canonical.identifier().toString(), snap);
+                }
+            }
+        }
         for (UUID uuid : STASH.keySet()) {
             saveToDisk(uuid, server);
         }
+    }
+
+    public static void clear() {
+        ACTIVE.clear();
+        STASH.clear();
     }
 
     private static ItemStack[] emptyArray() {

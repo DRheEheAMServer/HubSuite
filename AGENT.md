@@ -25,11 +25,11 @@
 | 项 | 值 |
 |---|---|
 | 模组 id / 组 | `hubsuite` / `cn.dreamgary` |
-| 版本 | `gradle.properties` 的 `server_version` = **0.5.0-SNAPSHOT**；客户端 `client_version` 独立递增（见 docs/分发与更新.md） |
+| 版本 | `gradle.properties` 的 `server_version` = **0.6.0-SNAPSHOT**；客户端 `client_version` 独立递增（见 docs/分发与更新.md） |
 | 构建 | Gradle 9.7.1 + Loom 1.18-SNAPSHOT |
 | 映射 | **官方 Mojang 名，不 remap**（26.1 起官方不再混淆；build.gradle 无 mappings、无 remapJar） |
 | 产物 | `build/libs/hubsuite-<版本>.jar`（服务端）与 `client/build/libs/hubsuite-client-<版本>.jar`（客户端） |
-| 规模 | 服务端 127 个 Java 文件 / 31 个 Mixin；共用 17 个（`common/`，双端各编译一份）；客户端 15 个（含 3 个 mixin）；自检约 270 项 |
+| 规模 | 服务端 158 个 Java 文件 / 32 个 Mixin；共用 31 个（`common/`，双端各编译一份）；客户端 26 个（含 4 个 mixin）；自检约 270 项 |
 
 ### 架构要点（改之前必须理解）
 
@@ -444,8 +444,8 @@ if (level.getChunkSource().getChunkNow(cx, cz) == null) { /* 登记待办，下�
 
 | 分支 | `server_version` / `client_version` |
 |---|---|
-| `dev` | `0.5.0-SNAPSHOT` / `0.5.0-SNAPSHOT`（下一个正式版目标） |
-| `next` | 发测试版时：`0.5.0-alpha.1`；客户端只在真改动时抬版本，tag `v0.5.0-alpha.1` |
+| `dev` | `0.6.0-SNAPSHOT` / `0.6.0-SNAPSHOT`（下一个正式版目标） |
+| `next` | 发测试版时：`0.6.0-rc.1`；客户端只在真改动时抬版本，tag `v0.6.0-rc.1` |
 | `main` | 发正式版时：`0.3.0`，tag `v0.3.0`（0.4 线不发正式版，下次正式版是 1.0） |
 
 tag 带 `v`；服务端产物 `build/libs/hubsuite-<server_version>.jar`，客户端产物 `client/build/libs/hubsuite-client-<client_version>.jar`（两个项目各自独立）。

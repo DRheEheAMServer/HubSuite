@@ -65,13 +65,35 @@ public final class FishdexStorage {
     }
 
     public static void init(Path configDir) {
-        rootDir = configDir.resolve("hubsuite").resolve("fishdex");
+        rootDir = configDir.resolve("fishdex");
         try {
             Files.createDirectories(rootDir);
         } catch (Throwable t) {
             HubSuite.logger().warn("创建 fishdex 目录失败：{}", t.toString());
         }
         CACHE.clear();
+    }
+
+    public static Path rootDir() {
+        return rootDir;
+    }
+
+    public static boolean isInOceanWorld(ServerPlayer player) {
+        if (player == null || player.level() == null) {
+            return false;
+        }
+        var canonical = cn.dreamgary.hubsuite.world.PortalLinks.parentOverworld(player.level().dimension());
+        if (canonical == null) {
+            canonical = player.level().dimension();
+        }
+        var islands = HubSuite.islands();
+        if (islands != null) {
+            var ocean = islands.type("ocean").orElse(null);
+            if (ocean != null) {
+                return ocean.entry().dimension().equals(canonical);
+            }
+        }
+        return canonical.identifier().getPath().endsWith("_ocean");
     }
 
     public static PlayerDex of(UUID uuid) {
@@ -115,6 +137,10 @@ public final class FishdexStorage {
 
     public static boolean claimMilestone(ServerPlayer player, int threshold) {
         if (player == null) {
+            return false;
+        }
+        if (!isInOceanWorld(player)) {
+            player.sendSystemMessage(Component.literal("§c请先前往海岛（/island ocean）再领取图鉴里程碑奖励。"));
             return false;
         }
         PlayerDex dex = of(player.getUUID());

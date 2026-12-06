@@ -261,7 +261,7 @@ public final class IslandManager {
     /** 某个坐标的群系名（只用于日志，失败返回 "?"）。 */
     private String biomeNameAt(int x, int z) {
         try {
-            return level.getNoiseBiome(x >> 2, quartYFor(), z >> 2)
+            return level.getUncachedNoiseBiome(x >> 2, quartYFor(), z >> 2)
                     .unwrapKey().map(k -> k.identifier().toString()).orElse("?");
         } catch (Throwable t) {
             return "?";
@@ -315,7 +315,7 @@ public final class IslandManager {
      */
     private boolean isOceanNoise(int x, int z) {
         try {
-            var key = level.getNoiseBiome(x >> 2, quartYFor(), z >> 2).unwrapKey().orElse(null);
+            var key = level.getUncachedNoiseBiome(x >> 2, quartYFor(), z >> 2).unwrapKey().orElse(null);
             return key != null
                     && cn.dreamgary.hubsuite.world.OceanWorldGenerator
                             .isOceanBiome(key.identifier().getPath());

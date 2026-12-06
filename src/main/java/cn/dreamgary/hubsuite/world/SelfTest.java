@@ -115,9 +115,34 @@ public final class SelfTest {
         results.clear();
         passed = 0;
         failed = 0;
+        pendingSteps.clear();
+        stepCooldownTicks = 0;
 
         // 开跑前先清掉上一次自检留下的位置记忆，否则会读到旧岛的坐标
         clearProbeMemories();
+
+        enqueueMode = false;
+        enqueueAllSteps();
+    }
+
+    /** 跨 tick 模式：只把所有步骤入队，由 {@link #pumpDeferred} 每 tick 跑 1 步，防止单 tick 累计超 60 秒触发看门狗。 */
+    public void startAsync() {
+        results.clear();
+        passed = 0;
+        failed = 0;
+        pendingSteps.clear();
+        stepCooldownTicks = 0;
+        clearProbeMemories();
+
+        enqueueMode = true;
+        try {
+            enqueueAllSteps();
+        } finally {
+            enqueueMode = false;
+        }
+    }
+
+    private void enqueueAllSteps() {
 
         // 放最前面：后面的"规则落盘"会触发全维度同步落盘，在刚清档、区块还在
         // 大量生成时可能超 60 秒被看门狗强杀 —— 排后面就永远跑不到这条了。
@@ -193,6 +218,156 @@ public final class SelfTest {
         step("虚月律魔法系统（月相 / 侵蚀 / 镶嵌 / 碎宝石 / 祭坛配方 / 资源）", this::checkMagicSystem);
         step("虚月律方块名称、创造栏与祭坛交互回归", this::checkMagicAndItemsRegression);
         step("海岛奇鱼、图鉴、海域事件与蟹笼回归", this::checkOceanExpansion);
+        step("安全与隔离回归（同维切服 / 饰品落盘 / 重置清档 / 图鉴跨服与空点击）", this::checkAuditFixesRegression);
+    }
+
+    private void checkAuditFixesRegression() {
+        var bad = new java.util.ArrayList<String>();
+        var lobby = worlds.lobby().orElse(null);
+        var survival = worlds.subServer("survival").orElse(null);
+        if (lobby == null || survival == null) {
+            fail("缺少大厅或生存服，无法跑安全回归");
+            return;
+        }
+        var probe = FakePlayers.spawn(server, "hubsuite_auditreg", survival.level(), false);
+        if (probe == null) {
+            fail("安全回归假玩家创建失败");
+            return;
+        }
+        try {
+            // 1. 同维度 PlayerRouter.sendTo 不得拿旧 STASH 覆盖当前背包
+            PlayerRouter.sendTo(probe, survival);
+            probe.getInventory().clearContent();
+            probe.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
+            // 切去大厅再回来以建立 STASH，再清空背包并再次同维 sendTo
+            PlayerRouter.sendTo(probe, lobby);
+            PlayerRouter.sendTo(probe, survival);
+            probe.getInventory().clearContent();
+            probe.getInventory().setItem(0, new ItemStack(Items.EMERALD, 5));
+            PlayerRouter.sendTo(probe, survival);
+            if (!probe.getInventory().getItem(0).is(Items.EMERALD)
+                    || probe.getInventory().getItem(0).getCount() != 5) {
+                bad.add("同维 sendTo 覆盖了当前背包");
+            }
+
+            // 2. TrinketStorage: quickEquip 在非经典空岛被拒；captureAndForget 持久化 ACTIVE
+            if (cn.dreamgary.hubsuite.trinket.TrinketStorage.quickEquip(
+                    probe, new ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.VOID_BRACER))) {
+                bad.add("非经典空岛不应允许 quickEquip");
+            }
+            var skyblock = worlds.subServer("skyblock").orElse(null);
+            if (skyblock != null) {
+                var classic = skyblock.entry("classic").orElse(null);
+                if (classic != null) {
+                    PlayerRouter.sendTo(probe, lobby);
+                    // 模拟在经典空岛佩戴饰品并下线落盘
+                    var box = cn.dreamgary.hubsuite.trinket.TrinketStorage.container(probe);
+                    box.setItem(cn.dreamgary.hubsuite.trinket.TrinketSlotType.WRIST.index(),
+                            new ItemStack(cn.dreamgary.hubsuite.magic.MagicRegistry.VOID_BRACER));
+                    cn.dreamgary.hubsuite.trinket.TrinketStorage.onCapture(probe, classic.dimension());
+                    cn.dreamgary.hubsuite.trinket.TrinketStorage.forget(probe.getUUID(), server);
+                    cn.dreamgary.hubsuite.trinket.TrinketStorage.onApply(probe, classic.dimension());
+                    if (!cn.dreamgary.hubsuite.trinket.TrinketStorage.container(probe)
+                            .getItem(cn.dreamgary.hubsuite.trinket.TrinketSlotType.WRIST.index())
+                            .is(cn.dreamgary.hubsuite.magic.MagicRegistry.VOID_BRACER)) {
+                        bad.add("TrinketStorage 落盘重读失败");
+                    }
+                    // 3. resetDimension 在玩家已不在目标维度时也必须删掉磁盘 .dat
+                    PlayerStateStash.capture(probe, classic.dimension());
+                    PlayerRouter.sendTo(probe, lobby);
+                    PlayerStateStash.resetDimension(probe, classic.dimension());
+                    var save = AuxDataRouter.saveForDimension(classic.dimension());
+                    if (save != null && java.nio.file.Files.exists(save.playerFile(probe.getUUID()))) {
+                        bad.add("resetDimension 未删掉目标维度的磁盘 .dat");
+                    }
+                    cn.dreamgary.hubsuite.trinket.TrinketStorage.forget(probe.getUUID(), server);
+                }
+            }
+
+            // 4. ChestMenuScreen 对 onClick == null 的展示格不得关闭菜单或抛异常
+            PlayerRouter.sendTo(probe, lobby);
+            cn.dreamgary.hubsuite.ui.ChestMenuScreen.open(probe, "audit_test",
+                    java.util.List.of(cn.dreamgary.hubsuite.ui.ChestMenuScreen.Entry.of(
+                            new ItemStack(Items.PAPER), "只读展示", null)));
+            int cid = probe.containerMenu.containerId;
+            boolean handled = cn.dreamgary.hubsuite.ui.ChestMenuScreen.handleClick(probe, cid, 0);
+            if (!handled || !cn.dreamgary.hubsuite.ui.ChestMenuScreen.hasOpen(probe.getUUID())) {
+                bad.add("ChestMenuScreen 空点击处理异常: handled=" + handled);
+            }
+            cn.dreamgary.hubsuite.ui.ChestMenuScreen.forget(probe.getUUID());
+            probe.closeContainer();
+
+            // 5. FishdexStorage 路径无重复 hubsuite，且非海岛维度不可领奖
+            var root = cn.dreamgary.hubsuite.ocean.FishdexStorage.rootDir();
+            if (root != null && root.toString().replace('\\', '/').endsWith("/hubsuite/hubsuite/fishdex")) {
+                bad.add("FishdexStorage 路径重复嵌套: " + root);
+            }
+            var dex = cn.dreamgary.hubsuite.ocean.FishdexStorage.of(probe.getUUID());
+            var prevUnlocked = new java.util.LinkedHashMap<>(dex.unlocked);
+            for (int i = 0; i < 3; i++) {
+                dex.unlocked.put("audit_fish_" + i, new cn.dreamgary.hubsuite.ocean.FishdexStorage.FishRecord());
+            }
+            if (cn.dreamgary.hubsuite.ocean.FishdexStorage.claimMilestone(probe, 3)) {
+                bad.add("非海岛维度不应允许领取图鉴里程碑奖励");
+            }
+            dex.unlocked.clear();
+            dex.unlocked.putAll(prevUnlocked);
+
+            // 6. ContentScope 跨空岛/子服内容可见性域划分校验
+            var classicDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "skyblock_classic");
+            var oceanDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "skyblock_ocean");
+            var survivalDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "server_survival");
+            var lobbyDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "lobby");
+            var creativeDim = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "server_creative");
+            var moonCrystal = cn.dreamgary.hubsuite.magic.MagicIds.MOON_CRYSTAL;
+            var fishTrap = cn.dreamgary.hubsuite.ocean.OceanBlockIds.FISH_TRAP;
+            var assemblyTable = cn.dreamgary.hubsuite.rod.AssemblyTableIds.ID;
+            var basicBait = cn.dreamgary.hubsuite.item.HubSuiteItemDefs.BASIC_BAIT.id();
+            var diamondId = net.minecraft.resources.Identifier.withDefaultNamespace("diamond");
+            if (!cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, classicDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, oceanDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, survivalDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, lobbyDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(moonCrystal, creativeDim)) {
+                bad.add("ContentScope 经典空岛物品域隔离失败");
+            }
+            for (var oceanItem : new net.minecraft.resources.Identifier[]{fishTrap, assemblyTable, basicBait}) {
+                if (!cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, oceanDim)
+                        || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, classicDim)
+                        || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, survivalDim)
+                        || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, lobbyDim)
+                        || cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(oceanItem, creativeDim)) {
+                    bad.add("ContentScope 海岛物品域隔离失败: " + oceanItem);
+                }
+            }
+            if (!cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(diamondId, lobbyDim)
+                    || !cn.dreamgary.hubsuite.item.ContentScope.isItemAllowed(diamondId, oceanDim)) {
+                bad.add("ContentScope 误拦了原版物品");
+            }
+            var moonAltarRecipe = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "moon_altar");
+            var fishTrapRecipe = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "fish_trap");
+            var refineKoiRecipe = net.minecraft.resources.Identifier.fromNamespaceAndPath("hubsuite", "refine_golden_koi");
+            if (!cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(moonAltarRecipe, classicDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(moonAltarRecipe, oceanDim)
+                    || !cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(fishTrapRecipe, oceanDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(fishTrapRecipe, classicDim)
+                    || !cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(refineKoiRecipe, oceanDim)
+                    || cn.dreamgary.hubsuite.item.ContentScope.isRecipeAllowed(refineKoiRecipe, survivalDim)) {
+                bad.add("ContentScope 配方域隔离失败");
+            }
+        } catch (Throwable t) {
+            bad.add("异常: " + t);
+        } finally {
+            try {
+                server.getPlayerList().remove(probe);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (bad.isEmpty()) {
+            ok("安全与隔离回归校验通过（同维防覆盖 / 饰品落盘 / 重置删档 / 空点击 / 图鉴防跨服）");
+        } else {
+            fail("安全与隔离回归失败：" + String.join("; ", bad));
+        }
     }
 
     private void checkOceanExpansion() {
@@ -3163,7 +3338,22 @@ public final class SelfTest {
         }
     }
 
+    private record StepTask(String name, ThrowingRunnable body) {
+    }
+
+    private final java.util.Deque<StepTask> pendingSteps = new java.util.ArrayDeque<>();
+    private boolean enqueueMode;
+    private int stepCooldownTicks;
+
     private void step(String name, ThrowingRunnable body) {
+        if (enqueueMode) {
+            pendingSteps.add(new StepTask(name, body));
+            return;
+        }
+        runStep(name, body);
+    }
+
+    private void runStep(String name, ThrowingRunnable body) {
         // 实时打印"开始"：自检结果是最后一起输出的，一旦某一步卡住主线程
         // （本项目被看门狗强杀过），没有这行就完全不知道卡在哪。
         HubSuite.logger().info("  [自检] -> {}", name);
@@ -4017,8 +4207,9 @@ public final class SelfTest {
             }
         }
 
-        // ---- 第二次会话：同名 → 同 UUID，走真实读档路径 ----
-        var again = FakePlayers.spawn(server, name, survival.level(), false);
+        // ---- 第二次会话：同名 → 同 UUID，模拟真实重连先落大厅再路由回生存服 ----
+        var spawnLevel = worlds.lobby().map(l -> l.level()).orElse(server.overworld());
+        var again = FakePlayers.spawn(server, name, spawnLevel, false);
         if (again == null) {
             fail("跨会话状态检查：重新登录的假玩家创建失败");
             return;
@@ -4323,7 +4514,7 @@ public final class SelfTest {
             int sz = (int) Math.floor(spawn.z());
             int seaLevel = level.getSeaLevel();
 
-            var spawnBiomeKey = level.getNoiseBiome(sx >> 2, (seaLevel - 1) >> 2, sz >> 2)
+            var spawnBiomeKey = level.getUncachedNoiseBiome(sx >> 2, (seaLevel - 1) >> 2, sz >> 2)
                     .unwrapKey().orElse(null);
             String spawnBiome = spawnBiomeKey == null ? "?" : spawnBiomeKey.identifier().getPath();
             HubSuite.logger().info("  海洋维度出生点 ({}, {}, {}) 的群系：{}",
@@ -4351,7 +4542,7 @@ public final class SelfTest {
                 if (holder == null) {
                     continue;
                 }
-                var biomeHolderRef = level.getNoiseBiome(sx >> 2, (seaLevel - 1) >> 2, sz >> 2);
+                var biomeHolderRef = level.getUncachedNoiseBiome(sx >> 2, (seaLevel - 1) >> 2, sz >> 2);
                 boolean inBiome = holder.value().biomes().contains(biomeHolderRef);
                 structureReport.append(wanted).append(inBiome ? " ✓ " : " ✗ ");
                 if (inBiome) {
@@ -4386,7 +4577,7 @@ public final class SelfTest {
                     var island = ocean.manager().getOrCreate(probe.getUUID(),
                             "hubsuite_oceantest", "ocean");
                     var anchor = ocean.manager().anchorOf(island);
-                    var key = level.getNoiseBiome(anchor.getX() >> 2,
+                    var key = level.getUncachedNoiseBiome(anchor.getX() >> 2,
                             (seaLevel - 1) >> 2, anchor.getZ() >> 2).unwrapKey().orElse(null);
                     String biome = key == null ? "?" : key.identifier().getPath();
                     HubSuite.logger().info("  新建海岛锚点 ({}, {}, {}) 的群系：{}",
@@ -6020,8 +6211,8 @@ public final class SelfTest {
                 outside++;
             }
 
-            // 同一坐标的真实群系（注意 getNoiseBiome 只读噪声，不会加载区块）
-            var key = level.getNoiseBiome(x >> 2, quartY, z >> 2)
+            // 同一坐标的真实群系（注意 getUncachedNoiseBiome 直接采样噪声，绝不触发区块查询/阻塞）
+            var key = level.getUncachedNoiseBiome(x >> 2, quartY, z >> 2)
                     .unwrapKey().orElse(null);
             String name = key == null ? "?" : key.identifier().getPath();
             biomeCount.merge(name, 1, Integer::sum);
@@ -6135,7 +6326,7 @@ public final class SelfTest {
                 for (int dx = -reach; dx <= reach; dx += step) {
                     int x = (int) ocean.entry().spawn().x() + dx;
                     int z = (int) ocean.entry().spawn().z() + dz;
-                    var key = level.getNoiseBiome(x >> 2, qy, z >> 2).unwrapKey().orElse(null);
+                    var key = level.getUncachedNoiseBiome(x >> 2, qy, z >> 2).unwrapKey().orElse(null);
                     if (key != null) {
                         seen.add(key.identifier().getPath());
                     }
@@ -7343,25 +7534,32 @@ public final class SelfTest {
                         picked.x, picked.y, picked.z, dResp));
             }
 
-            // ---- ② 坐骑：capture 落盘 → 断线（清内存）→ 重新读档 → 骑回来 ----
+            // ---- ② 坐骑：在已加载维度做 capture 落盘 → 断线（清内存）→ 重新读档 → 骑回来 ----
+            var survival = worlds.subServer("survival").orElse(null);
+            if (survival != null) {
+                PlayerRouter.sendTo(probe, survival);
+            } else {
+                PlayerRouter.sendTo(probe, lobby);
+            }
+            var mountLevel = probe.level();
             boat = new net.minecraft.world.entity.vehicle.boat.Boat(
-                    net.minecraft.world.entity.EntityType.OAK_BOAT, level,
+                    net.minecraft.world.entity.EntityType.OAK_BOAT, mountLevel,
                     () -> net.minecraft.world.item.Items.OAK_BOAT);
-            if (!level.addFreshEntity(boat)) {
+            boat.setPos(probe.getX(), probe.getY(), probe.getZ());
+            if (!mountLevel.addFreshEntity(boat)) {
                 fail("坐骑检查：船没能放进世界里");
                 return;
             }
-            boat.setPos(probe.getX(), probe.getY(), probe.getZ());
             probe.startRiding(boat, true, false);
             boolean started = probe.getVehicle() == boat;
             java.util.UUID uuid = probe.getUUID();
             // 等价于"登出"：先落盘（数据里会带 RootVehicle），再清掉内存暂存
-            cn.dreamgary.hubsuite.world.PlayerStateStash.capture(probe, level.dimension());
+            cn.dreamgary.hubsuite.world.PlayerStateStash.capture(probe, mountLevel.dimension());
             // 落盘里必须有 RootVehicle —— 断线时原版会把载具清掉，只剩这份 NBT 能重建
             boolean hasRoot = false;
             try {
                 var storage = cn.dreamgary.hubsuite.world.PlayerDataRouter
-                        .storageForDimension(level.dimension());
+                        .storageForDimension(mountLevel.dimension());
                 if (storage != null) {
                     hasRoot = storage.load(new net.minecraft.server.players.NameAndId(
                                     uuid, probe.getName().getString()))
@@ -7373,8 +7571,8 @@ public final class SelfTest {
             probe.stopRiding();
             cn.dreamgary.hubsuite.world.PlayerStateStash.forget(uuid);
             // 等价于"重新登录并进到这一界"：从该维度的存档读回，再骑上
-            cn.dreamgary.hubsuite.world.PlayerStateStash.apply(probe, level.dimension());
-            cn.dreamgary.hubsuite.world.PlayerStateStash.restoreMount(probe, level.dimension());
+            cn.dreamgary.hubsuite.world.PlayerStateStash.apply(probe, mountLevel.dimension());
+            cn.dreamgary.hubsuite.world.PlayerStateStash.restoreMount(probe, mountLevel.dimension());
             /*
              * 同一 tick 内刚 addFreshEntity 的实体可能还没进"可见实体集合"
              * （实体管理器要到下一个 tick 才把它挪进去），所以这一条**不能当断言**，
@@ -7388,7 +7586,11 @@ public final class SelfTest {
              */
             probe.stopRiding();
             boat.discard();
-            cn.dreamgary.hubsuite.world.PlayerStateStash.restoreMount(probe, level.dimension());
+            if (mountedAlive) {
+                cn.dreamgary.hubsuite.world.PlayerStateStash.forget(uuid);
+                cn.dreamgary.hubsuite.world.PlayerStateStash.apply(probe, mountLevel.dimension());
+            }
+            cn.dreamgary.hubsuite.world.PlayerStateStash.restoreMount(probe, mountLevel.dimension());
             boolean mountedRecreated = probe.getVehicle() != null;
             if (started && hasRoot && mountedRecreated) {
                 ok("重登后能骑回原来的船（落盘带 RootVehicle，载具被原版清掉后能恢复）");
@@ -7856,7 +8058,7 @@ public final class SelfTest {
 
     /** 还在等的检查数。0 才代表自检真正跑完了。 */
     public int pendingCount() {
-        return deferred.size();
+        return pendingSteps.size() + deferred.size();
     }
 
     /**
@@ -7870,6 +8072,22 @@ public final class SelfTest {
     }
 
     public void pumpDeferred(int maxPerTick) {
+        if (stepCooldownTicks > 0) {
+            stepCooldownTicks--;
+            return;
+        }
+        if (!pendingSteps.isEmpty()) {
+            StepTask next = pendingSteps.pollFirst();
+            if (next != null) {
+                long startNs = System.nanoTime();
+                runStep(next.name(), next.body());
+                // 重步（>1s）后让出 250 个空 tick，确保 MinecraftServer 的过载追赶时钟重置，避免累计触发 60s 看门狗
+                if (System.nanoTime() - startNs > 1_000_000_000L) {
+                    stepCooldownTicks = 250;
+                }
+            }
+            return;
+        }
         if (deferred.isEmpty()) {
             return;
         }

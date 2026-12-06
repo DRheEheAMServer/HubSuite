@@ -12,6 +12,7 @@ import mezz.jei.api.recipe.category.IRecipeCategory;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -34,6 +35,9 @@ public final class LunarVoidAltarCategory implements IRecipeCategory<MagicRecipe
             {42, 8}, {68, 34}, {42, 60}, {16, 34},
             {24, 16}, {60, 16}, {24, 52}, {60, 52}
     };
+
+    private static final Identifier BG_TEX =
+            Identifier.fromNamespaceAndPath("hubsuite", "textures/gui/jei_lunar_altar.png");
 
     private final IDrawable icon;
 
@@ -114,12 +118,13 @@ public final class LunarVoidAltarCategory implements IRecipeCategory<MagicRecipe
     @Override
     public void draw(MagicRecipeDefs.Def recipe, IRecipeSlotsView recipeSlotsView,
                      GuiGraphicsExtractor graphics, double mouseX, double mouseY) {
+        graphics.blit(RenderPipelines.GUI_TEXTURED, BG_TEX,
+                0, 0, 0.0F, 0.0F, 172, 98, 172, 98);
         Font font = Minecraft.getInstance().font;
-        graphics.text(font, recipe.displayName(), 96, 8, 0xFF2B2B2B, false);
-        graphics.text(font, "→", 104, 38, 0xFF555555, false);
+        graphics.text(font, recipe.displayName(), 95, 10, 0xFF2B2B2B, false);
 
         String phase = describePhaseRequirement(recipe);
-        graphics.text(font, "月相: " + phase, 94, 60, 0xFF3355AA, false);
+        graphics.text(font, "月相: " + phase, 95, 60, 0xFF2A4A99, false);
 
         StringBuilder cost = new StringBuilder();
         if (recipe.moonCost() > 0) {
@@ -127,12 +132,12 @@ public final class LunarVoidAltarCategory implements IRecipeCategory<MagicRecipe
         }
         if (recipe.voidCost() > 0) {
             if (!cost.isEmpty()) {
-                cost.append("  ");
+                cost.append(" ");
             }
             cost.append("虚空 ").append(recipe.voidCost());
         }
-        graphics.text(font, cost.toString(), 94, 72, 0xFF6B2CA8, false);
-        graphics.text(font, "潜行空手右键中心祭坛启动", 8, 86, 0xFF666666, false);
+        graphics.text(font, cost.toString(), 95, 72, 0xFF5B2C91, false);
+        graphics.text(font, "潜行空手右键中心祭坛启动", 8, 86, 0xFF555555, false);
     }
 
     private static String describePhaseRequirement(MagicRecipeDefs.Def r) {

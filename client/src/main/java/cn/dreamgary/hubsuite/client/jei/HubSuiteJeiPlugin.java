@@ -1,20 +1,35 @@
 package cn.dreamgary.hubsuite.client.jei;
 
+import cn.dreamgary.hubsuite.client.ClientScopeVisibility;
+import cn.dreamgary.hubsuite.item.ContentScope;
+import cn.dreamgary.hubsuite.item.HubSuiteItemDefs;
 import cn.dreamgary.hubsuite.magic.MagicIds;
 import cn.dreamgary.hubsuite.magic.MagicRecipeDefs;
 import cn.dreamgary.hubsuite.ocean.OceanBlockIds;
 import cn.dreamgary.hubsuite.ocean.OceanFishDefs;
 import cn.dreamgary.hubsuite.rod.AssemblyTableIds;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
+import mezz.jei.api.constants.RecipeTypes;
+import mezz.jei.api.constants.VanillaTypes;
+import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.registration.IRecipeCatalystRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.registration.IRecipeRegistration;
+import mezz.jei.api.runtime.IIngredientManager;
+import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
 
 /**
  * HubSuite 客户端 JEI 插件（软依赖，装了 JEI 自动加载）。
@@ -23,6 +38,8 @@ import net.minecraft.world.item.Items;
 public final class HubSuiteJeiPlugin implements IModPlugin {
 
     private static final Identifier UID = Identifier.fromNamespaceAndPath("hubsuite", "jei_plugin");
+    private static volatile IJeiRuntime runtime;
+    private static final Set<ContentScope.Domain> hiddenDomains = EnumSet.noneOf(ContentScope.Domain.class);
 
     @Override
     public Identifier getPluginUid() {
@@ -33,12 +50,14 @@ public final class HubSuiteJeiPlugin implements IModPlugin {
     public void registerCategories(IRecipeCategoryRegistration registration) {
         registration.addRecipeCategories(
                 new LunarVoidAltarCategory(registration.getJeiHelpers().getGuiHelper()),
+                new AltarLayoutCategory(registration.getJeiHelpers().getGuiHelper()),
                 new OceanFishingCategory(registration.getJeiHelpers().getGuiHelper()));
     }
 
     @Override
     public void registerRecipes(IRecipeRegistration registration) {
         registration.addRecipes(LunarVoidAltarCategory.TYPE, MagicRecipeDefs.all());
+        registration.addRecipes(AltarLayoutCategory.TYPE, List.of(AltarLayoutCategory.INSTANCE));
         registration.addRecipes(OceanFishingCategory.TYPE, OceanFishDefs.jeiEntries());
 
         registration.addIngredientInfo(
@@ -68,8 +87,97 @@ public final class HubSuiteJeiPlugin implements IModPlugin {
     public void registerRecipeCatalysts(IRecipeCatalystRegistration registration) {
         registration.addCraftingStation(LunarVoidAltarCategory.TYPE, item(MagicIds.LUNAR_VOID_ALTAR));
         registration.addCraftingStation(LunarVoidAltarCategory.TYPE, item(MagicIds.MAGIC_PEDESTAL));
+        registration.addCraftingStation(AltarLayoutCategory.TYPE, item(MagicIds.LUNAR_VOID_ALTAR));
+        registration.addCraftingStation(AltarLayoutCategory.TYPE, item(MagicIds.MAGIC_PEDESTAL));
         registration.addCraftingStation(OceanFishingCategory.TYPE, Items.FISHING_ROD);
         registration.addCraftingStation(OceanFishingCategory.TYPE, item(AssemblyTableIds.ID));
+    }
+
+    @Override
+    public void onRuntimeAvailable(IJeiRuntime jeiRuntime) {
+        runtime = jeiRuntime;
+        hiddenDomains.clear();
+        refreshForDimension(ClientScopeVisibility.currentDimension());
+    }
+
+    @Override
+    public void onRuntimeUnavailable() {
+        runtime = null;
+        hiddenDomains.clear();
+    }
+
+    /** 按当前维度动态隐藏/恢复非本子服的物品、专属配方页签与工作台配方。 */
+    public static void refreshForDimension(Identifier dimId) {
+        IJeiRuntime rt = runtime;
+        if (rt == null) {
+            return;
+        }
+        ContentScope.Domain active = ContentScope.domainOfDimension(dimId);
+        IIngredientManager ingredientManager = rt.getIngredientManager();
+        for (ContentScope.Domain domain : ContentScope.Domain.values()) {
+            boolean shouldHide = domain != active;
+            List<ItemStack> stacks = domainStacks(domain);
+            if (stacks.isEmpty()) {
+                continue;
+            }
+            if (shouldHide && !hiddenDomains.contains(domain)) {
+                ingredientManager.removeIngredientsAtRuntime(VanillaTypes.ITEM_STACK, stacks);
+                hiddenDomains.add(domain);
+            } else if (!shouldHide && hiddenDomains.contains(domain)) {
+                ingredientManager.addIngredientsAtRuntime(VanillaTypes.ITEM_STACK, stacks);
+                hiddenDomains.remove(domain);
+            }
+        }
+
+        IRecipeManager recipeManager = rt.getRecipeManager();
+        if (active == ContentScope.Domain.CLASSIC) {
+            recipeManager.unhideRecipeCategory(LunarVoidAltarCategory.TYPE);
+            recipeManager.unhideRecipeCategory(AltarLayoutCategory.TYPE);
+        } else {
+            recipeManager.hideRecipeCategory(LunarVoidAltarCategory.TYPE);
+            recipeManager.hideRecipeCategory(AltarLayoutCategory.TYPE);
+        }
+        if (active == ContentScope.Domain.OCEAN) {
+            recipeManager.unhideRecipeCategory(OceanFishingCategory.TYPE);
+        } else {
+            recipeManager.hideRecipeCategory(OceanFishingCategory.TYPE);
+        }
+
+        List<RecipeHolder<CraftingRecipe>> allCrafting = recipeManager.createRecipeLookup(RecipeTypes.CRAFTING)
+                .includeHidden()
+                .get()
+                .toList();
+        List<RecipeHolder<CraftingRecipe>> toHide = new ArrayList<>();
+        List<RecipeHolder<CraftingRecipe>> toShow = new ArrayList<>();
+        for (RecipeHolder<CraftingRecipe> holder : allCrafting) {
+            Identifier recipeId = holder.id().identifier();
+            if (!HubSuiteItemDefs.NAMESPACE.equals(recipeId.getNamespace())) {
+                continue;
+            }
+            if (ContentScope.isRecipeAllowed(recipeId, dimId)) {
+                toShow.add(holder);
+            } else {
+                toHide.add(holder);
+            }
+        }
+        if (!toHide.isEmpty()) {
+            recipeManager.hideRecipes(RecipeTypes.CRAFTING, toHide);
+        }
+        if (!toShow.isEmpty()) {
+            recipeManager.unhideRecipes(RecipeTypes.CRAFTING, toShow);
+        }
+    }
+
+    private static List<ItemStack> domainStacks(ContentScope.Domain domain) {
+        List<Identifier> ids = ContentScope.itemsForDomain(domain);
+        List<ItemStack> stacks = new ArrayList<>(ids.size());
+        for (Identifier id : ids) {
+            Item item = BuiltInRegistries.ITEM.getValue(id);
+            if (item != Items.AIR) {
+                stacks.add(new ItemStack(item));
+            }
+        }
+        return stacks;
     }
 
     private static Item item(Identifier id) {

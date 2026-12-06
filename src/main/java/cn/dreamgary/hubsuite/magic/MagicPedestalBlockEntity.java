@@ -135,6 +135,14 @@ public class MagicPedestalBlockEntity extends BlockEntity implements WorldlyCont
     }
 
     @Override
+    public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+        super.preRemoveSideEffects(pos, state);
+        if (level instanceof ServerLevel sl) {
+            clearDisplay(sl);
+        }
+    }
+
+    @Override
     protected void saveAdditional(net.minecraft.world.level.storage.ValueOutput output) {
         super.saveAdditional(output);
         ContainerHelper.saveAllItems(output, items);

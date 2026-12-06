@@ -160,7 +160,7 @@ public final class HubCommand {
             return 0;
         }
         var test = new SelfTest(worlds.server(), worlds, auth, authManager);
-        test.run();
+        test.startAsync();
         if (test.pendingCount() > 0) {
             // 有"等世界生成"的项：**不能阻塞主线程**（那样区块永远生成不完，
             // 就是早先被看门狗强杀的原因）。交给 tick 泵逐帧推进，完成后自动出报告。

@@ -406,6 +406,8 @@ public final class PlayerStateStash {
                 if (vehicle != null && vehicle.isAlive()) {
                     player.startRiding(vehicle, true, false);
                     if (player.getVehicle() != null) {
+                        state.rootVehicleTag = null;
+                        state.rootVehicleUuid = null;
                         HubSuite.logger().debug("已把 {} 骑回坐骑 {}", player.getName().getString(),
                                 state.rootVehicleUuid);
                         return;
@@ -436,6 +438,8 @@ public final class PlayerStateStash {
                 if (mounted != null) {
                     player.startRiding(mounted, true, false);
                     if (player.getVehicle() != null) {
+                        state.rootVehicleTag = null;
+                        state.rootVehicleUuid = null;
                         HubSuite.logger().debug("已为 {} 找回保存的坐骑 {}",
                                 player.getName().getString(), mounted.getUUID());
                     }
@@ -469,16 +473,33 @@ public final class PlayerStateStash {
         if (player == null || dimension == null) {
             return;
         }
-        String worldId = id(dimension);
+        ResourceKey<Level> canonical = PortalLinks.parentOverworld(dimension);
+        if (canonical == null) {
+            canonical = dimension;
+        }
+        String worldId = id(canonical);
         State empty = State.empty();
         STASH.computeIfAbsent(player.getUUID(), k -> new ConcurrentHashMap<>())
                 .put(worldId, empty);
-        if (player.level().dimension().equals(dimension)) {
+        ResourceKey<Level> playerCanonical = PortalLinks.parentOverworld(player.level().dimension());
+        if (canonical.equals(playerCanonical)) {
             write(player, empty);
-            persist(player, dimension);
+            persist(player, canonical);
+        } else {
+            // 玩家已切离该维度（例如 reset 先 sendToHub），必须直接删掉该维度的磁盘 .dat，
+            // 否则下线重登（清掉内存 STASH 后）会从磁盘读回重置前的旧背包。
+            IsolatedSave save = AuxDataRouter.saveForDimension(canonical);
+            if (save != null) {
+                try {
+                    java.nio.file.Files.deleteIfExists(save.playerFile(player.getUUID()));
+                    java.nio.file.Files.deleteIfExists(save.playersDir().resolve(player.getUUID() + ".dat_old"));
+                } catch (java.io.IOException e) {
+                    HubSuite.logger().warn("重置清理玩家 {} 在 {} 的磁盘数据失败：{}",
+                            player.getName().getString(), worldId, e.toString());
+                }
+            }
         }
-        ResourceKey<Level> canonical = PortalLinks.parentOverworld(dimension);
-        cn.dreamgary.hubsuite.trinket.TrinketStorage.resetDimension(player, canonical != null ? canonical : dimension);
+        cn.dreamgary.hubsuite.trinket.TrinketStorage.resetDimension(player, canonical);
     }
 
     public static void clear() {

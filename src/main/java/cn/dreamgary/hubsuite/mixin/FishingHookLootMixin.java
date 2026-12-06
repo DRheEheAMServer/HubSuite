@@ -116,8 +116,9 @@ public abstract class FishingHookLootMixin {
                 if (owner instanceof ServerPlayer sp && config != null && config.announceRare
                         && c.entry().rare()) {
                     sp.sendSystemMessage(Component.literal(
-                            "\u00A77你钓上来了 " + rarityColor(c.entry().rarity) + "\u00A77品质的 "
-                                    + c.stack().getHoverName().getString() + "\u00A77！"));
+                                    "\u00A77你钓上来了 " + rarityLabel(c.entry().rarity) + "\u00A77 品质的 ")
+                            .append(c.stack().getHoverName().copy())
+                            .append(Component.literal("\u00A77！")));
                 }
                 result.add(c.stack());
             }
@@ -139,12 +140,12 @@ public abstract class FishingHookLootMixin {
         }
     }
 
-    private static String rarityColor(String rarity) {
+    private static String rarityLabel(String rarity) {
         return switch (rarity == null ? "" : rarity) {
-            case "legendary" -> "\u00A7d";
-            case "rare" -> "\u00A7b";
-            case "uncommon" -> "\u00A7a";
-            default -> "\u00A7f";
+            case "legendary" -> "\u00A7d传说";
+            case "rare" -> "\u00A7b稀有";
+            case "uncommon" -> "\u00A7a精良";
+            default -> "\u00A7f普通";
         };
     }
 }

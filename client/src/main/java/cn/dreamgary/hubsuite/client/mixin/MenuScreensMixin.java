@@ -1,6 +1,8 @@
 package cn.dreamgary.hubsuite.client.mixin;
 
+import cn.dreamgary.hubsuite.client.ClientTrinketScreen;
 import cn.dreamgary.hubsuite.client.HubSuiteContainerScreen;
+import cn.dreamgary.hubsuite.trinket.TrinketMenu;
 import cn.dreamgary.hubsuite.ui.UiLayout;
 import cn.dreamgary.hubsuite.ui.UiLayouts;
 import net.minecraft.client.Minecraft;
@@ -35,6 +37,15 @@ public class MenuScreensMixin {
             return;
         }
         Identifier menuId = BuiltInRegistries.MENU.getKey(type);
+        if (TrinketMenu.ID.equals(menuId)) {
+            AbstractContainerMenu menu = type.create(containerId, client.player.getInventory());
+            if (menu instanceof TrinketMenu trinketMenu) {
+                client.player.containerMenu = menu;
+                client.setScreen(new ClientTrinketScreen(trinketMenu, client.player.getInventory(), title));
+                ci.cancel();
+                return;
+            }
+        }
         UiLayout layout = UiLayouts.forMenu(menuId);
         if (layout == null) {
             return;   // 没登记的菜单 → 交回原版

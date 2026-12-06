@@ -11,6 +11,7 @@ import mezz.jei.api.recipe.types.IRecipeType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -26,6 +27,9 @@ public final class OceanFishingCategory implements IRecipeCategory<OceanFishDefs
     public static final IRecipeType<OceanFishDefs.JeiFishingEntry> TYPE =
             IRecipeType.create(Identifier.fromNamespaceAndPath("hubsuite", "ocean_fishing"),
                     OceanFishDefs.JeiFishingEntry.class);
+
+    private static final Identifier BG_TEX =
+            Identifier.fromNamespaceAndPath("hubsuite", "textures/gui/jei_ocean_fishing.png");
 
     private final IDrawable icon;
 
@@ -62,22 +66,29 @@ public final class OceanFishingCategory implements IRecipeCategory<OceanFishDefs
     public void setRecipe(IRecipeLayoutBuilder builder, OceanFishDefs.JeiFishingEntry entry, IFocusGroup focuses) {
         Item item = BuiltInRegistries.ITEM.getValue(entry.itemId());
         if (item != Items.AIR) {
-            builder.addOutputSlot(8, 14).add(new ItemStack(item));
+            builder.addOutputSlot(8, 12)
+                    .setStandardSlotBackground()
+                    .add(new ItemStack(item));
         }
-        builder.addInputSlot(34, 14).add(new ItemStack(entry.lava() ? Items.LAVA_BUCKET : Items.WATER_BUCKET));
+        builder.addInputSlot(32, 12)
+                .setStandardSlotBackground()
+                .add(new ItemStack(entry.lava() ? Items.LAVA_BUCKET : Items.WATER_BUCKET));
     }
 
     @Override
     public void draw(OceanFishDefs.JeiFishingEntry entry, IRecipeSlotsView slotsView,
                      GuiGraphicsExtractor graphics, double mouseX, double mouseY) {
+        graphics.blit(RenderPipelines.GUI_TEXTURED, BG_TEX,
+                0, 0, 0.0F, 0.0F, 168, 44, 168, 44);
         Font font = Minecraft.getInstance().font;
-        String dimLabel = entry.lava() ? "§c岩浆海（下界）" : "§b海岛海域";
+        String dimLabel = entry.lava() ? "岩浆海（下界）" : "海岛海域";
+        int dimColor = entry.lava() ? 0xFFA62C2B : 0xFF1B5E7A;
         String rarity = switch (entry.rarity()) {
-            case "legendary" -> "§d传说";
-            case "rare" -> "§b稀有";
-            default -> "§a精良";
+            case "legendary" -> "§5传说";
+            case "rare" -> "§1稀有";
+            default -> "§2精良";
         };
-        graphics.text(font, dimLabel + " §7| " + rarity, 58, 8, 0xFFEEEEEE, false);
-        graphics.text(font, "§7出没：" + entry.biomeHint(), 58, 22, 0xFFCCCCCC, false);
+        graphics.text(font, dimLabel + " §7| " + rarity, 58, 9, dimColor, false);
+        graphics.text(font, "出没：" + entry.biomeHint(), 58, 22, 0xFF404040, false);
     }
 }

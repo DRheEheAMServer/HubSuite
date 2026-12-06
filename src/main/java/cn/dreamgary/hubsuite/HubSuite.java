@@ -247,12 +247,16 @@ public final class HubSuite implements ModInitializer {
         HubCommand.registerSelfTestPump();
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK
                 .register(cn.dreamgary.hubsuite.ui.ChestMenuScreen::tick);
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             if (questManager != null) {
                 questManager.saveIfDirty();
             }
             cn.dreamgary.hubsuite.magic.VoidErosionManager.saveIfDirty();
             cn.dreamgary.hubsuite.trinket.TrinketStorage.saveAll(server);
+        });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            cn.dreamgary.hubsuite.trinket.TrinketStorage.clear();
+            cn.dreamgary.hubsuite.ocean.OceanEventManager.reset();
             if (authService != null) {
                 authService.shutdown();
             }

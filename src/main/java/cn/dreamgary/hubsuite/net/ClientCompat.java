@@ -138,6 +138,10 @@ public final class ClientCompat {
         if (player == null) {
             return;
         }
+        var auth = HubSuite.authManager();
+        if (auth != null && !auth.isAuthenticated(player)) {
+            return;
+        }
         if (cn.dreamgary.hubsuite.trinket.TrinketMenu.ID.toString().equals(payload.menu())
                 && "open".equals(payload.action())) {
             cn.dreamgary.hubsuite.trinket.TrinketStorage.openMenu(player);

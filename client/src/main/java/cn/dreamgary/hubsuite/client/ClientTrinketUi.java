@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.input.KeyEvent;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -30,7 +31,9 @@ public final class ClientTrinketUi {
                 return;
             }
             while (openKey.consumeClick()) {
-                sendOpen();
+                if (ClientScopeVisibility.isClassicSkyblock()) {
+                    sendOpen();
+                }
             }
         });
     }
@@ -39,5 +42,9 @@ public final class ClientTrinketUi {
         if (ClientPlayNetworking.canSend(UiActionPayload.UiAction.TYPE)) {
             ClientPlayNetworking.send(new UiActionPayload.UiAction(TrinketMenu.ID.toString(), "open"));
         }
+    }
+
+    public static boolean isOpenKey(KeyEvent event) {
+        return openKey != null && openKey.matches(event);
     }
 }

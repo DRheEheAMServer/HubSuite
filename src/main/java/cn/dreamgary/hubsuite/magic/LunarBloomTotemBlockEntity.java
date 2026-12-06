@@ -182,4 +182,12 @@ public class LunarBloomTotemBlockEntity extends BlockEntity implements WorldlyCo
         items.set(0, ItemStack.EMPTY);
         setChanged();
     }
+
+    @Override
+    public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+        super.preRemoveSideEffects(pos, state);
+        if (level instanceof ServerLevel sl) {
+            clearDisplay(sl);
+        }
+    }
 }

@@ -127,8 +127,7 @@ public final class OceanEventManager {
                 BossEvent.BossBarOverlay.PROGRESS);
         bossBar.setProgress(1.0F);
         if (server != null) {
-            ServerLevel target = server.getLevel(net.minecraft.resources.ResourceKey.create(
-                    net.minecraft.core.registries.Registries.DIMENSION, Identifier.parse(type.targetDim)));
+            ServerLevel target = server.getLevel(dimKeyFor(type));
             if (target != null) {
                 for (ServerPlayer sp : target.players()) {
                     bossBar.addPlayer(sp);
@@ -147,6 +146,11 @@ public final class OceanEventManager {
         }
         active = null;
         remainingTicks = 0;
+    }
+
+    public static void reset() {
+        stopEvent();
+        cooldownTicks = 6000;
     }
 
     private static void onServerTick(MinecraftServer server) {
@@ -174,10 +178,8 @@ public final class OceanEventManager {
     }
 
     private static void tryAutoStart(MinecraftServer server) {
-        ServerLevel ocean = server.getLevel(net.minecraft.resources.ResourceKey.create(
-                net.minecraft.core.registries.Registries.DIMENSION, Identifier.parse("hubsuite:skyblock_ocean")));
-        ServerLevel lava = server.getLevel(net.minecraft.resources.ResourceKey.create(
-                net.minecraft.core.registries.Registries.DIMENSION, Identifier.parse("hubsuite:skyblock_ocean_nether")));
+        ServerLevel ocean = server.getLevel(oceanDimKey());
+        ServerLevel lava = server.getLevel(oceanNetherDimKey());
         boolean hasOceanPlayers = ocean != null && !ocean.players().isEmpty();
         boolean hasLavaPlayers = lava != null && !lava.players().isEmpty();
         if (!hasOceanPlayers && !hasLavaPlayers) {
@@ -197,8 +199,7 @@ public final class OceanEventManager {
             return;
         }
         Set<ServerPlayer> desired = new HashSet<>();
-        ServerLevel target = server.getLevel(net.minecraft.resources.ResourceKey.create(
-                net.minecraft.core.registries.Registries.DIMENSION, Identifier.parse(active.targetDim)));
+        ServerLevel target = server.getLevel(dimKeyFor(active));
         if (target != null) {
             desired.addAll(target.players());
         }
@@ -214,7 +215,35 @@ public final class OceanEventManager {
         }
     }
 
+    private static ResourceKey<Level> oceanDimKey() {
+        var islands = HubSuite.islands();
+        if (islands != null) {
+            var ocean = islands.type("ocean").orElse(null);
+            if (ocean != null) {
+                return ocean.entry().dimension();
+            }
+        }
+        return ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+                Identifier.parse("hubsuite:skyblock_ocean"));
+    }
+
+    private static ResourceKey<Level> oceanNetherDimKey() {
+        var islands = HubSuite.islands();
+        if (islands != null) {
+            var nether = islands.server().entry("ocean_nether").orElse(null);
+            if (nether != null) {
+                return nether.dimension();
+            }
+        }
+        return ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION,
+                Identifier.parse("hubsuite:skyblock_ocean_nether"));
+    }
+
+    private static ResourceKey<Level> dimKeyFor(EventType ev) {
+        return ev == EventType.MAGMA_SURGE ? oceanNetherDimKey() : oceanDimKey();
+    }
+
     private static boolean matchesDim(EventType ev, ResourceKey<Level> dim) {
-        return dim != null && ev.targetDim.equals(dim.identifier().toString());
+        return dim != null && dimKeyFor(ev).equals(dim);
     }
 }

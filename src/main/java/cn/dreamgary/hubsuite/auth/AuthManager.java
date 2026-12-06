@@ -98,9 +98,9 @@ public final class AuthManager {
         // 未登录禁止受伤（含掉虚空、窒息等）
         ServerLivingEntityEvents.ALLOW_DAMAGE.register(this::allowDamage);
         // 未登录玩家死亡时直接满血复位（避免出现"死在虚空里"的怪状态）
-        ServerPlayerEvents.AFTER_RESPAWN.register((player, level, alive) -> {
-            if (!isAuthenticated(player)) {
-                player.setHealth(player.getMaxHealth());
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            if (!isAuthenticated(newPlayer)) {
+                newPlayer.setHealth(newPlayer.getMaxHealth());
             }
         });
 
@@ -144,31 +144,38 @@ public final class AuthManager {
         long now = System.currentTimeMillis();
         String username = player.getName().getString();
 
-        boolean session = service.sessionValid(uuid, ip, now);
-        AuthState state = new AuthState(uuid, username, ip, session,
+        // 先登记未认证状态锁定玩家，再去后台线程查 SQLite 会话，避免主线程被 dbLock 阻塞
+        AuthState state = new AuthState(uuid, username, ip, false,
                 now + config.loginTimeoutSeconds * 1000L);
         states.put(uuid, state);
 
-        long tSession = System.currentTimeMillis();
-        if (session) {
-            HubSuite.logger().info("玩家 {} 使用有效会话直接进入（会话判定 {} ms）。",
-                    username, tSession - t0);
-            authenticated(player);
-            HubSuite.logger().info("玩家 {} 进入流程完成，共 {} ms。",
-                    username, System.currentTimeMillis() - t0);
-            return;
-        }
+        service.sessionValidAsync(uuid, ip, now, session -> {
+            if (player.hasDisconnected()) {
+                return;
+            }
+            long tSession = System.currentTimeMillis();
+            if (session) {
+                HubSuite.logger().info("玩家 {} 使用有效会话直接进入（会话判定 {} ms）。",
+                        username, tSession - t0);
+                authenticated(player);
+                HubSuite.logger().info("玩家 {} 进入流程完成，共 {} ms。",
+                        username, System.currentTimeMillis() - t0);
+                return;
+            }
 
-        // 未认证：送到大厅等待区并弹窗
-        freezeInLobby(player);
-        long tLobby = System.currentTimeMillis();
-        AuthGui.openFor(player, service, this);
-        HubSuite.logger().info("玩家 {} 到达大厅耗时 {} ms（会话判定 {} ms），已请求弹出表单。",
-                username, tLobby - t0, tSession - t0);
+            // 未认证：送到大厅等待区并弹窗
+            freezeInLobby(player);
+            long tLobby = System.currentTimeMillis();
+            AuthGui.openFor(player, service, this);
+            HubSuite.logger().info("玩家 {} 到达大厅耗时 {} ms（会话判定 {} ms），已请求弹出表单。",
+                    username, tLobby - t0, tSession - t0);
+        });
     }
 
     private void onQuit(ServerPlayer player, net.minecraft.server.MinecraftServer server) {
         states.remove(player.getUUID());
+        // 先把饰品栏 ACTIVE 容器采集回 STASH 并落盘，再清理（避免断线/关服丢饰品或刷饰品）
+        cn.dreamgary.hubsuite.trinket.TrinketStorage.captureAndForget(player, server);
         // 玩家在某个子服的当前状态会随玩家数据落盘到那个子服的存档里，
         // 所以内存暂存可以清掉（下次进入会重新建立）。
         cn.dreamgary.hubsuite.world.PlayerStateStash.forget(player.getUUID());

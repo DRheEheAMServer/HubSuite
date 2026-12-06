@@ -236,11 +236,13 @@ public final class ChestMenuScreen {
         }
 
         if (slot < 0) {
+            player.containerMenu.sendAllDataToRemote();
             return true;   // 界面外
         }
-        // 边框 / 空格没有条目 → 吞掉，不做任何事
+        // 边框 / 空格 / 仅展示的条目（onClick == null）→ 吞掉并同步，不关界面、不抛 NPE
         Entry entry = open.slotEntries.get(slot);
-        if (entry == null) {
+        if (entry == null || entry.onClick() == null) {
+            player.containerMenu.sendAllDataToRemote();
             return true;
         }
         // 先关界面再执行动作：动作可能会传送玩家/打开新界面
